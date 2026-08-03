@@ -1,0 +1,75 @@
+name: release
+
+# Publishes to PyPI when a v* tag is pushed, e.g.
+#   git tag -a v1.10.0 -m 'v1.10.0' && git push origin v1.10.0
+#
+# Authentication is PyPI Trusted Publishing (OIDC): PyPI is configured to trust
+# this workflow in this repo, and the short-lived token is minted per run. There
+# is no API token to store or rotate, so nothing to leak from a public repo.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Build
+        run: |
+          pip install build twine
+          python -m build
+      - name: Check metadata and README rendering
+        run: twine check --strict dist/*
+      - name: The tag must match coomplexer.__version__
+        run: |
+          python - <<'PY'
+          import os, re, pathlib, sys
+          tag = os.environ['GITHUB_REF_NAME'].lstrip('v')
+          src = pathlib.Path('coomplexer/__init__.py').read_text(encoding='utf-8')
+          ver = re.search(r"__version__ = '([^']+)'", src)[1]
+          sys.exit(0 if tag == ver else
+                   f'tag v{tag} does not match __version__ {ver}; '
+                   'a mismatch would publish under the wrong version')
+          PY
+        if: github.ref_type == 'tag'
+      - name: Install the wheel clean and run it
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install dist/*.whl
+          /tmp/smoke/bin/coomplexer --version
+          /tmp/smoke/bin/coomplexer scrape --help > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    # the environment is the place to require a manual approval before a
+    # release actually leaves the building, if you ever want one
+    environment:
+      name: pypi
+      url: https://pypi.org/project/coomplexer/
+    permissions:
+      id-token: write        # required to mint the OIDC token PyPI verifies
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # 1.10.0 was uploaded by hand before this workflow existed, and a
+          # re-run of a partially failed release would otherwise die on the
+          # files it already sent. PyPI still refuses to *overwrite* a version,
+          # so this skips duplicates rather than weakening that guarantee.
+          skip-existing: true

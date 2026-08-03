@@ -1,0 +1,29 @@
+# python
+__pycache__/
+*.pyc
+build/
+dist/
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# original standalone scripts (kept locally, not published)
+base/
+
+# working notes kept alongside the code but not published (HANDOFF, PLAN, ...)
+docs/
+
+# personal config (generate with: coomplexer config --init)
+config.toml
+ss.conf
+
+# generated at runtime
+media_cache.db
+playlists/
+*.log
+*.m3u
+
+# marketing video project (local-only; the screenshots it renders are committed
+# in docs/screenshots/)
+marketing/

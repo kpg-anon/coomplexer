@@ -1,0 +1,84 @@
+# coomplexer config.toml -- everything here is optional; delete what you
+# don't need. Keys are the long option names of each command (dashes and
+# underscores both work); run 'coomplexer <command> --help' to see them.
+#
+# Precedence, lowest to highest:
+#   built-in defaults < [command] tables < [profiles.default] for grid
+#   < --profile NAME < CLI flags
+
+[scrape]
+subreddit = "kpopfap"          # default subreddit
+# source = "reddit"            # site(s): reddit | kkzz | kgirls, comma list, or "all"
+# no-translate = true          # keep the term verbatim; default translates
+#                              # non-hangul terms to Korean for kkzz/kgirls
+# limit = 100                  # submissions to collect
+# limit-mode = "posts"         # posts = last N candidates, live = N direct URLs
+# max-pages = 0                # 0/unset = no page cap in live mode; posts defaults to 8
+# jobs = 8                     # concurrent downloads
+# format = "mp4"               # yt-dlp format selector
+# playlist-dir = "./playlists" # where .m3u playlists are written
+# grid-mode = "3x1"            # layout used by scrape -g
+# display = 2                  # monitor(s) for -g (index/list/"all") or the --play window
+# type = "videos"              # media type filter for -a/--append entries
+# recursive = true             # scan -a folders recursively
+# no-resolve = true            # archival playlists: write page URLs instead
+# solver = "auto"              # clear reddit's JS bot-wall: auto/deno/python/off
+# cookies = "firefox"          # use browser cookies instead of the solver
+# flaresolverr = "http://HOST:8191/v1"  # FlareSolverr endpoint for Cloudflare
+#                              # sources (kgirls); clears the challenge remotely
+# new-only = true              # skip URLs already collected by earlier runs
+# history = false              # don't record playlist URLs in the media db
+# db = "media_cache.db"        # which media db holds the scrape history
+# download-archive = ""        # with -d: yt-dlp archive file ("" = archive.txt
+#                              # in the download dir) so repeats skip finished files
+# output-template = "%(title)s [%(id)s].%(ext)s"  # with -d: yt-dlp filename template
+
+[grid]
+index = true                   # index every scanned local file into the media db
+# db = "media_cache.db"        # which media index to use (any path = secondary db)
+# grid = "3x1"                 # COLSxROWS, or one layout per -D monitor ("3x1,2x2")
+# speed = 1.0
+# volume = 0                   # 0-100
+# duration = 10                # seconds per image
+# display = 1                  # 1-based monitor index, a comma list ("1,2"), or "all"
+# type = "mixed"               # images | videos | mixed
+# recursive = true
+# fit = true                   # letterbox instead of crop-to-fill
+# hide-taskbar = true          # Windows: hide the taskbar so tiles fill the
+#                              # whole screen; restored by "coomplexer stop"
+# cookies = "firefox"          # browser name or cookies.txt path for URL tiles
+# mpv-arg = ["--vo=gpu-next"]  # extra raw mpv arguments
+
+[db]                           # the media index (coomplexer db ...)
+# db = "media_cache.db"        # default index file; point elsewhere for a secondary db
+# type = "videos"              # default filter for db export
+# recursive = true             # default for db index
+
+[stack]
+# speed = 0.4
+# vertical = true              # stack into a column instead of a row
+# rotate = 1                   # 1 = 90 degrees, 3 = 270 degrees
+# zoom = 1.2                   # centred zoom into the source (1 = off, >= 1)
+# display = 2                  # 1-based monitor the stack window fills
+# cookies = "firefox"          # browser name or cookies.txt path for URL input
+# format = "bestvideo+bestaudio/best"  # yt-dlp selector (default caps at 4K)
+
+# ---------------------------------------------------------------------------
+# Profiles: named option bundles applied with '--profile NAME'. A profile's
+# keys must be valid for whichever command you use it with. For grid only,
+# [profiles.default] is applied automatically when present, so playlist walls
+# can launch with preferred defaults without passing '--profile default'.
+
+[profiles.default]             # automatic for: coomplexer grid playlist.m3u
+grid = "3x1"
+speed = 0.5
+volume = 0
+
+[profiles.portrait-wall]       # coomplexer grid PATH --profile portrait-wall
+grid = "3x1"
+portrait = true
+type = "videos"
+
+[profiles.quick-look]          # coomplexer scrape TERM --profile quick-look
+limit = 25
+play = true

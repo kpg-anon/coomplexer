@@ -1,0 +1,68 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coomplexer"
+dynamic = ["version"]
+description = "One box office for all your mpv screens: grid walls, subreddit scraping, side-by-side stacking."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "kpg-anon" }]
+keywords = [
+    "mpv", "video-wall", "videowall", "multi-monitor", "media-player",
+    "video-player", "playlist", "m3u", "yt-dlp", "scraper", "cli",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Video :: Display",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Utilities",
+]
+dependencies = ["screeninfo>=0.8"]
+
+[project.urls]
+Homepage = "https://github.com/kpg-anon/coomplexer"
+Repository = "https://github.com/kpg-anon/coomplexer"
+Documentation = "https://github.com/kpg-anon/coomplexer/blob/main/USAGE.md"
+Changelog = "https://github.com/kpg-anon/coomplexer/blob/main/CHANGELOG.md"
+Issues = "https://github.com/kpg-anon/coomplexer/issues"
+
+[project.optional-dependencies]
+probe = ["pillow", "av"]        # faster orientation probing for grid -p/-L
+net = ["curl_cffi"]             # browser-TLS fetching for scrape
+tui = ["prompt_toolkit"]        # tab completion in the playlists picker
+all = ["pillow", "av", "curl_cffi", "prompt_toolkit"]
+
+[project.scripts]
+coomplexer = "coomplexer.cli:main"
+
+[tool.setuptools.packages.find]
+# discover subpackages rather than listing them: 'coomplexer.sites' was added
+# by the per-site split and a hand-maintained list silently shipped without it,
+# so an installed (non-editable) CLI died on 'from . import sites'
+include = ["coomplexer*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "coomplexer.__version__" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = ["E731"]  # lambda assignment used deliberately in http_get_json
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,74 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.11', '3.14']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: pip install -e . pytest ruff
+      - name: Lint
+        run: ruff check .
+      - name: Test
+        run: pytest -q
+
+  # The test job installs editable, which resolves imports against the source
+  # tree and so cannot see what the built artifact actually contains. A
+  # hand-maintained package list once shipped a wheel without coomplexer.sites
+  # and every entry point died on import; this job installs the real wheel into
+  # a clean environment and runs the CLI, which fails the build instead.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Build
+        run: |
+          pip install build twine
+          python -m build
+      - name: Check metadata and README rendering
+        run: twine check --strict dist/*
+      - name: Every source subpackage must be in the wheel
+        run: |
+          python - <<'PY'
+          import glob, pathlib, zipfile, sys
+          src = {p.parent.as_posix().replace('/', '.')
+                 for p in pathlib.Path('coomplexer').rglob('__init__.py')}
+          shipped = {pathlib.PurePosixPath(n).parent.as_posix().replace('/', '.')
+                     for n in zipfile.ZipFile(glob.glob('dist/*.whl')[0]).namelist()
+                     if n.endswith('__init__.py')}
+          missing = src - shipped
+          print('source:', sorted(src), '\nshipped:', sorted(shipped))
+          sys.exit(f'not packaged: {sorted(missing)}' if missing else 0)
+          PY
+      - name: Install the wheel clean and run it
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install dist/*.whl
+          /tmp/smoke/bin/coomplexer --version
+          /tmp/smoke/bin/coomplexer --help > /dev/null
+          # scrape reaches into coomplexer.sites, the subpackage that went missing
+          /tmp/smoke/bin/coomplexer scrape --help > /dev/null
+      - name: Import every shipped module
+        run: |
+          /tmp/smoke/bin/python - <<'PY'
+          import importlib, pkgutil, coomplexer
+          for m in pkgutil.walk_packages(coomplexer.__path__, 'coomplexer.'):
+              importlib.import_module(m.name)
+          print('all shipped modules import cleanly')
+          PY

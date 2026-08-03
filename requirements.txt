@@ -1,0 +1,9 @@
+# required by the 'grid' command (monitor geometry)
+screeninfo
+
+# optional: faster orientation probing for grid -p / -L
+# pillow
+# av
+
+# optional: browser-TLS fetching for 'scrape' (stdlib urllib fallback works)
+# curl_cffi
