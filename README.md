@@ -3,7 +3,7 @@
 <img src="https://raw.githubusercontent.com/kpg-anon/coomplexer/main/.github/assets/hero.svg" alt="coomplexer — one box office for all your mpv screens" width="880">
 
 <p>
-  <a href="https://pypi.org/project/coomplexer/"><img src="https://img.shields.io/pypi/v/coomplexer?logo=pypi&logoColor=white&label=PyPI&color=8b5cf6" alt="PyPI"></a>
+  <a href="https://pypi.org/project/coomplexer/"><img src="https://img.shields.io/pypi/v/coomplexer?logo=pypi&logoColor=white&label=PyPI&color=8b5cf6&cacheSeconds=3600" alt="PyPI"></a>
   <a href="https://github.com/kpg-anon/coomplexer/blob/main/CHANGELOG.md"><img src="https://img.shields.io/badge/release-v1.10.0-8b5cf6" alt="Release v1.10.0"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license">

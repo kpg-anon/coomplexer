@@ -24,6 +24,20 @@ playlists/
 *.log
 *.m3u
 
+# downloaded media. 'scrape -d' defaults its destination to ./<search term>,
+# so a download run drops a folder of videos straight into the repo root --
+# on a public repo one 'git add -A' would publish them. The extensions are the
+# real guard (no video file is ever tracked); dl/ is the common manual -o.
+dl/
+*.mp4
+*.webm
+*.mkv
+*.mov
+*.m4v
+*.avi
+*.ts
+archive.txt
+
 # marketing video project (local-only; the screenshots it renders are committed
 # in docs/screenshots/)
 marketing/
