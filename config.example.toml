@@ -44,6 +44,8 @@ index = true                   # index every scanned local file into the media d
 # type = "mixed"               # images | videos | mixed
 # recursive = true
 # fit = true                   # letterbox instead of crop-to-fill
+# no-split = true              # every tile plays the whole playlist instead of
+#                              # a round-robin share of it
 # hide-taskbar = true          # Windows: hide the taskbar so tiles fill the
 #                              # whole screen; restored by "coomplexer stop"
 # cookies = "firefox"          # browser name or cookies.txt path for URL tiles

@@ -395,6 +395,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
                         help='open only the first N tiles of the -g layout, keeping '
                              'their cell size: -g 3x1 --tiles 1 gives one portrait '
                              'window holding every file (default: all tiles)')
+    p_grid.add_argument('--no-split', action='store_true',
+                        help="don't deal the results round-robin across the "
+                             'tiles: every window gets the whole playlist '
+                             '(reshuffled per tile unless --no-shuffle)')
     p_grid.add_argument('-s', '--speed', type=positive_float, default=1.0,
                         help='video playback speed (default 1.0)')
     p_grid.add_argument('-v', '--volume', type=volume_int, default=0,

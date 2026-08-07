@@ -30,7 +30,7 @@ Installed via pip/pipx the suite is the `coomplexer` command; from a checkout, s
 coomplexer grid [options] [PATH ...]
 ```
 
-Splits one or more monitors into `COLS x ROWS` grids and launches one borderless, always-on-top mpv player per tile. The input files are dealt round-robin across the tiles (no duplicates between tiles), each tile looping its own playlist. On Windows the windows are pinned pixel-exact via the Win32 API, correcting for DWM's invisible frame.
+Splits one or more monitors into `COLS x ROWS` grids and launches one borderless, always-on-top mpv player per tile. The input files are dealt round-robin across the tiles (no duplicates between tiles), each tile looping its own playlist; `--no-split` turns that off and gives every tile the whole playlist instead. On Windows the windows are pinned pixel-exact via the Win32 API, correcting for DWM's invisible frame.
 
 `-D` picks the monitor(s): a 1-based index (`-D 2`), a comma list (`-D 1,2`), or `all` to span every monitor. One `-g` layout repeats on each selected monitor; a comma list of layouts (`-g 3x1,2x2`) pairs one layout per monitor, in `-D` order. Files are dealt round-robin across the combined wall.
 
@@ -59,6 +59,7 @@ Inputs can also (or only) be given as `-a/--append PATH` flags — identical to 
 | `-p, --portrait` | off | keep only portrait media (probes dimensions, cached) |
 | `-L, --landscape` | off | keep only landscape media (probes dimensions, cached) |
 | `--no-shuffle` | off | keep sorted order instead of shuffling |
+| `--no-split` | off | don't deal the results round-robin: every tile plays the whole playlist, reshuffled per tile (`--no-shuffle` makes them mirror one order) |
 | `--no-loop` | off | don't loop each tile's playlist |
 | `--fit` | off | letterbox media instead of crop-to-fill |
 | `--limit N` | — | play at most N files |
@@ -90,6 +91,10 @@ coomplexer grid C:\videos -g 3x2 -D 2 -v 30
 
 # One 3x1 wall on every monitor
 coomplexer grid C:\videos -D all
+
+# Every tile draws from the whole playlist instead of a sixth of it, each
+# window in its own random order
+coomplexer grid favorites.m3u -g 3x2 --no-split
 
 # Monitors 1 and 2, each with its own layout (paired in -D order)
 coomplexer grid C:\videos -D 1,2 -g 3x1,2x2

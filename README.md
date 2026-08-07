@@ -4,7 +4,7 @@
 
 <p>
   <a href="https://pypi.org/project/coomplexer/"><img src="https://img.shields.io/pypi/v/coomplexer?logo=pypi&logoColor=white&label=PyPI&color=8b5cf6&cacheSeconds=3600" alt="PyPI"></a>
-  <a href="https://github.com/kpg-anon/coomplexer/blob/main/CHANGELOG.md"><img src="https://img.shields.io/badge/release-v1.10.0-8b5cf6" alt="Release v1.10.0"></a>
+  <a href="https://github.com/kpg-anon/coomplexer/blob/main/CHANGELOG.md"><img src="https://img.shields.io/badge/release-v1.11.0-8b5cf6" alt="Release v1.11.0"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-6f42c1" alt="Platforms">
@@ -111,7 +111,7 @@ coomplexer grid ~/pics -t images -d 5     # image slideshow, 5s per picture
 
 <img src="https://raw.githubusercontent.com/kpg-anon/coomplexer/main/screenshots/wall.png" alt="A 3x1 coomplexer wall: three mpv tiles playing side by side">
 
-Point it at anything: folders, individual files, `.m3u` playlists, URLs, or a mix. Files are shuffled and dealt round-robin, so no two tiles play the same thing.
+Point it at anything: folders, individual files, `.m3u` playlists, URLs, or a mix. Files are shuffled and dealt round-robin, so no two tiles play the same thing — or pass `--no-split` and every tile draws from the full playlist, each in its own order.
 
 | Flag | Does |
 |------|------|

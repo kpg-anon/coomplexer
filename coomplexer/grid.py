@@ -488,6 +488,24 @@ def build_mpv_command(playlist: str, tile: Tile, args, index: int,
     return cmd
 
 
+def tile_entries(files: list[str], count: int, index: int,
+                 split: bool = True, shuffle: bool = True) -> list[str]:
+    """What one tile plays.
+
+    Dealing round-robin (the default) gives each tile its own slice, so the
+    wall never shows the same file twice. --no-split hands every tile the
+    whole list instead: the tiles draw from the same pool, reshuffled per
+    tile so they don't run in lockstep -- unless --no-shuffle asked for a
+    fixed order, where every tile mirrors the same sequence.
+    """
+    if split:
+        return files[index::count]
+    entries = list(files)
+    if shuffle:
+        random.shuffle(entries)
+    return entries
+
+
 def _session_tmp_dir() -> str:
     """Per-launch playlist dir under a common root; prune week-old sessions
     (their mpv players are long gone) so %TEMP% doesn't accumulate forever."""
@@ -522,7 +540,10 @@ def launch_grid(files: list[str], args) -> None:
     # single window can still have a 3x1 tile's portrait shape.
     if getattr(args, 'tiles', None):
         tiles = tiles[:max(1, args.tiles)]
-    if len(files) < len(tiles):
+    split = not getattr(args, 'no_split', False)
+    # a round-robin deal would leave the extra tiles empty; when every tile
+    # gets the whole list, two files can still fill a 3x2 wall
+    if split and len(files) < len(tiles):
         tiles = tiles[:len(files)]
 
     tmp_dir = _session_tmp_dir()
@@ -534,14 +555,17 @@ def launch_grid(files: list[str], args) -> None:
     # metadata requests with bogus 410s), so space the launches out a little.
     stagger = 1.0 if any(is_url(f) for f in files) else 0.0
     where = ', '.join(f'{m.name} {m.width}x{m.height}' for m in monitors)
+    dealt = (f'with {len(files)} files' if split
+             else f'each playing all {len(files)} files')
     log.info(f'Launching {len(tiles)} mpv tiles ({format_layouts(grids)}) '
-             f'with {len(files)} files on {where}')
+             f'{dealt} on {where}')
 
     for i, tile in enumerate(tiles):
         playlist = os.path.join(tmp_dir, f'tile_{i}.m3u')
         with open(playlist, 'w', encoding='utf-8') as f:
             f.write('#EXTM3U\n')
-            for item in files[i::len(tiles)]:  # deal round-robin: no duplicates across tiles
+            for item in tile_entries(files, len(tiles), i, split,
+                                     not getattr(args, 'no_shuffle', False)):
                 f.write(item + '\n')
         if stagger and i:
             time.sleep(stagger)
@@ -658,8 +682,9 @@ def cmd_grid(args) -> None:
 
     if args.dry_run:
         print('\n'.join(files))
+        share = ', whole list in every tile' if args.no_split else ''
         print(f'\n{len(files)} files, grid {format_layouts(layout_list(args.grid))}, '
-              f'speed {args.speed}, volume {args.volume}')
+              f'speed {args.speed}, volume {args.volume}{share}')
         return
 
     launch_grid(files, args)

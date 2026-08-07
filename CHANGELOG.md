@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-08-07
+
+### Added
+- **`grid --no-split`**: stop dealing the results round-robin across the
+  tiles. Every window gets the whole playlist instead of its own `1/N` share,
+  so a 6-tile wall built from 20 clips plays all 20 in each tile rather than
+  three or four. Each tile's copy is shuffled independently, so the windows
+  draw from the same pool without running in lockstep; with `--no-shuffle`
+  they keep the shared order and mirror one another. Because no tile can now
+  come up empty, the wall also stops trimming itself to the file count --
+  two files still fill a `3x2` layout. Also settable as `no-split = true`
+  under `[grid]` in config.toml.
+
 ## [1.10.0] - 2026-08-03
 
 First release published to PyPI, so `pipx install coomplexer` and

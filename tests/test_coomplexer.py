@@ -2870,6 +2870,67 @@ def test_grid_default_layout_is_3x1():
     assert parser.parse_args(['grid', '.']).grid == (3, 1)
 
 
+def test_tile_entries_deal_round_robin_by_default():
+    files = ['a', 'b', 'c', 'd', 'e']
+    dealt = [grid.tile_entries(files, 3, i) for i in range(3)]
+    assert dealt == [['a', 'd'], ['b', 'e'], ['c']]
+    # the whole wall is the input exactly once: no gaps, no duplicates
+    assert sorted(f for share in dealt for f in share) == files
+
+
+def test_no_split_hands_every_tile_the_whole_list(monkeypatch):
+    files = ['a', 'b', 'c', 'd']
+    monkeypatch.setattr(grid.random, 'shuffle', lambda seq: seq.reverse())
+    every = [grid.tile_entries(files, 3, i, split=False) for i in range(3)]
+    assert all(sorted(share) == files for share in every)
+    assert all(share == ['d', 'c', 'b', 'a'] for share in every)  # shuffled per tile
+    assert files == ['a', 'b', 'c', 'd']            # the caller's list is untouched
+    # --no-shuffle: the tiles mirror one order instead of finding their own
+    assert grid.tile_entries(files, 3, 1, split=False, shuffle=False) == files
+
+
+def test_no_split_fills_every_tile_even_with_fewer_files_than_tiles(
+        session_dir, tmp_path, monkeypatch):
+    """A round-robin deal trims the wall to the file count, or the extra tiles
+    would come up empty. With the whole list in each tile there is nothing to
+    trim: two files still fill a 3x1."""
+    monkeypatch.setattr(grid, 'pick_monitors', lambda d: [FakeMonitor()])
+    monkeypatch.setattr(grid, 'monitor_work_area', lambda m: None)
+    monkeypatch.setattr(grid, 'hide_taskbar_for_wall',
+                        lambda requested, monitors=(): (False, None))
+    monkeypatch.setattr(grid, 'pin_window', lambda pid, tile: None)
+    monkeypatch.setattr(grid.subprocess, 'Popen',
+                        lambda *a, **kw: types.SimpleNamespace(pid=7))
+    args = argparse.Namespace(display=[1], grid=(3, 1), tiles=None, speed=1.0,
+                              volume=0, duration=10, no_loop=False, fit=False,
+                              cookies=None, log=False, mpv_arg=None,
+                              hide_taskbar=False, no_split=True, no_shuffle=True)
+    files = [str(tmp_path / 'a.mp4'), str(tmp_path / 'b.mp4')]
+    grid.launch_grid(files, args)
+
+    saved = session.all_sessions()[0]
+    assert len(saved['tiles']) == 3
+    for tile in saved['tiles']:
+        written = pathlib.Path(tile['playlist']).read_text(encoding='utf-8')
+        assert written.splitlines() == ['#EXTM3U', *files]
+
+
+def test_grid_no_split_flag_and_config_key(tmp_path, monkeypatch):
+    parser, _ = cli.build_parser()
+    assert parser.parse_args(['grid', '.']).no_split is False
+    assert parser.parse_args(['grid', '.', '--no-split']).no_split is True
+
+    cfg = tmp_path / 'c.toml'
+    cfg.write_text('[grid]\nno-split = true\n', encoding='utf-8')
+    (tmp_path / 'a.mp4').write_text('x', encoding='utf-8')
+    captured = {}
+    monkeypatch.setattr(grid, 'cmd_grid', lambda a: captured.update(vars(a)))
+    monkeypatch.setattr(sys, 'argv', ['coomplexer', 'grid', str(tmp_path),
+                                      '--config', str(cfg), '--no-profile'])
+    cli.main()
+    assert captured['no_split'] is True
+
+
 def test_tiles_avoid_the_taskbar_strip_when_it_is_visible(monkeypatch):
     """Measuring against the full screen pushed the bottom row under the
     taskbar, so the wall came up a strip short and the rows misaligned."""
