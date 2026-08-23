@@ -57,6 +57,7 @@ index = true                   # index every scanned local file into the media d
 # fit = true                   # letterbox instead of crop-to-fill
 # no-split = true              # every tile plays the whole playlist instead of
 #                              # a round-robin share of it
+# size = 100                   # only files of at least N MB (URLs pass through)
 # hide-taskbar = true          # Windows: hide the taskbar so tiles fill the
 #                              # whole screen; restored by "coomplexer stop"
 # cookies = "firefox"          # browser name or cookies.txt path for URL tiles

@@ -39,6 +39,15 @@ class Tile:
     def geometry(self) -> str:
         return f'{self.w}x{self.h}+{self.x}+{self.y}'
 
+    @classmethod
+    def parse(cls, geometry: str) -> Tile:
+        """The inverse of .geometry, for rebuilding a tile from a manifest."""
+        m = re.fullmatch(r'(\d+)x(\d+)\+(-?\d+)\+(-?\d+)', geometry.strip())
+        if not m:
+            raise ValueError(f'not a tile geometry: {geometry!r}')
+        w, h, x, y = (int(g) for g in m.groups())
+        return cls(x=x, y=y, w=w, h=h)
+
 
 def parse_grid(spec: str):
     """'COLSxROWS' -> (cols, rows). A comma list ('3x1,2x2') -> a list of
@@ -195,7 +204,13 @@ if sys.platform == 'win32':
 
     user32 = ctypes.windll.user32
     dwmapi = ctypes.windll.dwmapi
-    HWND_TOPMOST = -1
+    # c_void_p, not a bare -1: these calls go through ctypes with no argtypes
+    # declared, so a Python int is marshalled as a 32-bit C int. HWND is 64-bit
+    # here, so a bare -1 arrives as 0x00000000FFFFFFFF instead of all-ones --
+    # an invalid hWndInsertAfter, and every SetWindowPos below then failed with
+    # ERROR_INVALID_WINDOW_HANDLE (1400) and moved nothing. SWP_NOZORDER does
+    # not help: Windows validates the handle before honouring the flag.
+    HWND_TOPMOST = ctypes.c_void_p(-1)
     GWL_STYLE, GWL_EXSTYLE = -16, -20
     WS_VISIBLE, WS_POPUP = 0x10000000, 0x80000000
     WS_DECOR = 0x00C00000 | 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000
@@ -440,9 +455,16 @@ def build_mpv_command(playlist: str, tile: Tile, args, index: int,
     # the session token rides in the window title so a sweep can still find
     # tiles whose manifest was lost, and so one wall's stop spares the others
     session_suffix = f' [{session_id}]' if session_id else ''
-    cmd = [
-        'mpv',
-        f'--playlist={playlist}',
+    cmd = ['mpv']
+    if playlist:
+        cmd.append(f'--playlist={playlist}')
+    else:
+        # --empty: nothing to play, so mpv must be told to sit there instead
+        # of exiting the moment it finds an exhausted playlist. The window is
+        # a live drop target from the start (mpv's default --drag-and-drop=auto:
+        # a plain drop replaces the tile's list, shift+drop appends).
+        cmd.append('--idle=yes')
+    cmd += [
         f'--geometry={tile.geometry}',
         f'--speed={args.speed}',
         f'--volume={args.volume}',
@@ -540,10 +562,12 @@ def launch_grid(files: list[str], args) -> None:
     # single window can still have a 3x1 tile's portrait shape.
     if getattr(args, 'tiles', None):
         tiles = tiles[:max(1, args.tiles)]
+    # --empty: no files at all, so every tile opens as an idle mpv window
+    empty = not files
     split = not getattr(args, 'no_split', False)
     # a round-robin deal would leave the extra tiles empty; when every tile
     # gets the whole list, two files can still fill a 3x2 wall
-    if split and len(files) < len(tiles):
+    if split and not empty and len(files) < len(tiles):
         tiles = tiles[:len(files)]
 
     tmp_dir = _session_tmp_dir()
@@ -555,18 +579,21 @@ def launch_grid(files: list[str], args) -> None:
     # metadata requests with bogus 410s), so space the launches out a little.
     stagger = 1.0 if any(is_url(f) for f in files) else 0.0
     where = ', '.join(f'{m.name} {m.width}x{m.height}' for m in monitors)
-    dealt = (f'with {len(files)} files' if split
+    dealt = ('with nothing loaded -- drop files onto a tile to play them'
+             if empty else f'with {len(files)} files' if split
              else f'each playing all {len(files)} files')
     log.info(f'Launching {len(tiles)} mpv tiles ({format_layouts(grids)}) '
              f'{dealt} on {where}')
 
     for i, tile in enumerate(tiles):
-        playlist = os.path.join(tmp_dir, f'tile_{i}.m3u')
-        with open(playlist, 'w', encoding='utf-8') as f:
-            f.write('#EXTM3U\n')
-            for item in tile_entries(files, len(tiles), i, split,
-                                     not getattr(args, 'no_shuffle', False)):
-                f.write(item + '\n')
+        playlist = ''
+        if not empty:
+            playlist = os.path.join(tmp_dir, f'tile_{i}.m3u')
+            with open(playlist, 'w', encoding='utf-8') as f:
+                f.write('#EXTM3U\n')
+                for item in tile_entries(files, len(tiles), i, split,
+                                         not getattr(args, 'no_shuffle', False)):
+                    f.write(item + '\n')
         if stagger and i:
             time.sleep(stagger)
         ipc = session.ipc_path(session_id, i)
@@ -579,12 +606,16 @@ def launch_grid(files: list[str], args) -> None:
         except FileNotFoundError:
             sys.exit("mpv not found on PATH. Install it or add it to PATH.")
         procs.append((proc, tile))
+        # 'geom' is where this tile sits *now*, not where it launched: it is
+        # rewritten whenever `ctl swap/rotate/promote` moves the window, so the
+        # arrangement survives for the next command.
         records.append({'index': i, 'pid': proc.pid, 'ipc': ipc,
-                        'playlist': playlist})
+                        'playlist': playlist, 'geom': tile.geometry})
 
     session.save(session_id, records,
                  {'name': (getattr(args, 'name', None) or '').strip(),
                   'layout': format_layouts(grids), 'files': len(files),
+                  'empty': empty,
                   'monitors': where, 'displays': monitor_indices(monitors),
                   'taskbar_hidden': taskbar_hidden,
                   'work_area': saved_work_area})
@@ -621,8 +652,27 @@ def load_profile(name: str) -> dict:
     return defaults
 
 
+def empty_wall(args) -> bool:
+    """Whether this launch opens idle tiles instead of playing anything.
+
+    Either asked for outright with --empty, or implied by giving grid no input
+    at all -- the case that used to be a usage error.
+    """
+    if getattr(args, 'empty', False):
+        return True
+    return not (args.paths or getattr(args, 'append', None)
+                or getattr(args, 'recent', None) is not None)
+
+
 def cmd_grid(args) -> None:
     started = time.time()
+
+    if empty_wall(args):
+        # nothing to gather, filter, save or list: the tiles come up idle and
+        # the user drops files onto them
+        launch_grid([], args)
+        log.info(f'Ready in {time.time() - started:.1f}s')
+        return
 
     paths = args.paths + (getattr(args, 'append', None) or [])
     recent = getattr(args, 'recent', None)
@@ -638,6 +688,15 @@ def cmd_grid(args) -> None:
     if not files:
         sys.exit('No media found in the given paths.')
     log.info(f'Found {len(files)} files')
+
+    if getattr(args, 'size', None):
+        # before the orientation filter: a stat is cheaper than a probe, and
+        # every file it drops is one the probe never has to open
+        files = media.filter_min_size(files, args.size)
+        log.info(f'{len(files)} are {args.size:g} MB or larger')
+        if not files:
+            sys.exit(f'No files of at least {args.size:g} MB. '
+                     f"'coomplexer grid PATH -n' lists what is there.")
 
     if args.portrait or args.landscape:
         # only local files are probed: opening a remote URL to measure it costs
@@ -668,6 +727,8 @@ def cmd_grid(args) -> None:
             tags = [os.path.splitext(os.path.basename(os.path.normpath(p)))[0]
                     for p in paths[:2]]
             tags.append(args.type)
+            if getattr(args, 'size', None):
+                tags.append(f'{args.size:g}mb')
             if args.portrait:
                 tags.append('portrait')
             elif args.landscape:
@@ -683,8 +744,9 @@ def cmd_grid(args) -> None:
     if args.dry_run:
         print('\n'.join(files))
         share = ', whole list in every tile' if args.no_split else ''
+        floor = f', at least {args.size:g} MB' if getattr(args, 'size', None) else ''
         print(f'\n{len(files)} files, grid {format_layouts(layout_list(args.grid))}, '
-              f'speed {args.speed}, volume {args.volume}{share}')
+              f'speed {args.speed}, volume {args.volume}{floor}{share}')
         return
 
     launch_grid(files, args)
@@ -700,7 +762,7 @@ def describe_session(data: dict) -> str:
     if data.get('layout'):
         bits.append(str(data['layout']))
     if data.get('files'):
-        bits.append(f"{data['files']} files")
+        bits.append(f"{data['files']} file{'s' if data['files'] != 1 else ''}")
     where = format_displays(data.get('displays'))
     if where:
         bits.append(where)
@@ -763,7 +825,9 @@ def _sweep_all_tiles() -> int:
     lost, and what --all does. Returns the count where the platform reports it."""
     if sys.platform == 'win32':
         ps = ("Get-CimInstance Win32_Process -Filter \"Name='mpv.exe'\" | "
-              "Where-Object { $_.CommandLine -like '*--title=coomplexer grid*' } | "
+              # 'coomplexer ' with the trailing space: grid tiles and stack
+              # windows both carry it, and nothing else does
+              "Where-Object { $_.CommandLine -like '*--title=coomplexer *' } | "
               "ForEach-Object { Stop-Process -Id $_.ProcessId -Force "
               "-ErrorAction SilentlyContinue; $_.ProcessId }")
         try:
@@ -774,7 +838,7 @@ def _sweep_all_tiles() -> int:
             sys.exit('powershell not found on PATH: cannot look for grid tiles.')
         return len(result.stdout.split())
     try:
-        result = subprocess.run(['pkill', '-f', r'mpv .*--title=coomplexer grid'],
+        result = subprocess.run(['pkill', '-f', r'mpv .*--title=coomplexer '],
                                 capture_output=True, encoding='utf-8',
                                 errors='replace')
     except FileNotFoundError:
@@ -909,8 +973,12 @@ CTL_COMMANDS = {
     'unmute': ['set_property', 'mute', False],
 }
 CTL_NEEDS_VALUE = {'speed', 'volume'}
+# Rearranging moves *windows*, not content, so it never touches mpv: the tiles
+# keep playing untouched while their frames trade places.
+LAYOUT_ACTIONS = ('swap', 'rotate', 'promote')
+DIRECTIONS = ('left', 'right', 'up', 'down')
 # `list` and `stop` are handled by cmd_ctl itself rather than sent to mpv
-CTL_ACTIONS = sorted({*CTL_COMMANDS, 'list', 'stop'})
+CTL_ACTIONS = sorted({*CTL_COMMANDS, *LAYOUT_ACTIONS, 'list', 'stop'})
 
 
 def build_ctl_command(action: str, value: str | None) -> list:
@@ -927,6 +995,170 @@ def build_ctl_command(action: str, value: str | None) -> list:
     elif value is not None:
         sys.exit(f'{action} takes no value (got {value!r}).')
     return command
+
+
+# ------------------------------------------------------- rearranging tiles
+
+
+def live_tiles(data: dict) -> list[tuple[dict, Tile]]:
+    """(record, Tile) for every tile of a wall that is still running and has a
+    rect recorded. Walls launched before geometry was persisted yield none."""
+    pairs = []
+    for record in data.get('tiles', []):
+        if not record.get('geom') or not session.pid_alive(record.get('pid')):
+            continue
+        try:
+            pairs.append((record, Tile.parse(record['geom'])))
+        except ValueError:
+            log.debug(f"Tile {record.get('index')} has an unparseable geom "
+                      f"{record.get('geom')!r}")
+    return pairs
+
+
+def visual_order(pairs: list[tuple[dict, Tile]]) -> list[tuple[dict, Tile]]:
+    """Tiles in reading order: top row left-to-right, then the next row."""
+    return sorted(pairs, key=lambda pair: (pair[1].y, pair[1].x))
+
+
+def neighbour(pairs: list[tuple[dict, Tile]], index: int,
+              direction: str) -> int | None:
+    """The tile index visually adjacent to `index`, or None at the edge.
+
+    'Adjacent' means nearest along the requested axis among the tiles that
+    overlap this one on the other axis -- so 'left' in a 3x2 wall finds the
+    tile beside it in its own row, never the one diagonally above.
+    """
+    mine = next((tile for record, tile in pairs
+                 if record['index'] == index), None)
+    if mine is None:
+        return None
+    horizontal = direction in ('left', 'right')
+    towards_origin = direction in ('left', 'up')
+    best, best_distance = None, None
+    for record, tile in pairs:
+        if record['index'] == index:
+            continue
+        if horizontal:
+            if not (mine.y < tile.y + tile.h and tile.y < mine.y + mine.h):
+                continue                       # not in the same row band
+            delta = tile.x - mine.x
+        else:
+            if not (mine.x < tile.x + tile.w and tile.x < mine.x + mine.w):
+                continue                       # not in the same column band
+            delta = tile.y - mine.y
+        if (delta >= 0) if towards_origin else (delta <= 0):
+            continue                           # wrong side
+        distance = abs(delta)
+        if best_distance is None or distance < best_distance:
+            best, best_distance = record['index'], distance
+    return best
+
+
+def apply_arrangement(data: dict, assignment: dict[int, str]) -> int:
+    """Move each named tile to its new rect and persist the result.
+
+    `assignment` maps a tile index to the geometry it should now occupy.
+    Tiles already in the right place are skipped, so a no-op costs nothing.
+    """
+    by_index = {record['index']: record for record in data.get('tiles', [])}
+    moves = [(by_index[index], geom) for index, geom in assignment.items()
+             if index in by_index and by_index[index].get('geom') != geom]
+    if not moves:
+        return 0
+    with ThreadPoolExecutor(max_workers=len(moves)) as pool:
+        for record, geom in moves:
+            pool.submit(pin_window, record['pid'], Tile.parse(geom))
+    for record, geom in moves:
+        record['geom'] = geom
+    # keep 'created': it orders the session list and gates pruning, and
+    # rearranging a wall does not make it a newer wall
+    meta = {k: v for k, v in data.items() if k not in ('id', 'tiles')}
+    session.save(data['id'], data['tiles'], meta)
+    return len(moves)
+
+
+def _tile_index(value: str | None, pairs: list[tuple[dict, Tile]],
+                what: str) -> int:
+    """Parse a tile index from the command line and check it is on this wall."""
+    if value is None:
+        sys.exit(f'{what} needs a tile index, e.g. coomplexer ctl swap 1 2')
+    try:
+        index = int(value)
+    except ValueError:
+        sys.exit(f'{what} takes a tile index (a number), got {value!r}')
+    known = sorted(record['index'] for record, _ in pairs)
+    if index not in known:
+        sys.exit(f'No live tile {index} on this wall. Tiles are '
+                 f'{", ".join(str(i) for i in known)} -- the number in each '
+                 f"window's title.")
+    return index
+
+
+def plan_arrangement(args, pairs: list[tuple[dict, Tile]]) -> dict[int, str]:
+    """What each tile's rect should become, for one wall."""
+    order = visual_order(pairs)
+    slots = [tile.geometry for _, tile in order]
+    indices = [record['index'] for record, _ in order]
+
+    if args.action == 'rotate':
+        try:
+            step = int(args.value) if args.value is not None else 1
+        except ValueError:
+            sys.exit(f'rotate takes a number of places, got {args.value!r}')
+        if args.value2 is not None:
+            sys.exit(f'rotate takes one value (got {args.value2!r})')
+        count = len(slots)
+        # the tile `step` places further along takes this slot, so a positive
+        # step shifts the wall towards its start
+        return {indices[(i + step) % count]: slots[i] for i in range(count)}
+
+    if args.action == 'promote':
+        if args.value2 is not None:
+            sys.exit(f'promote takes one tile index (got {args.value2!r})')
+        first = _tile_index(args.value, pairs, 'promote')
+        second = indices[0]
+    else:                                       # swap
+        first = _tile_index(args.value, pairs, 'swap')
+        if args.value2 is None:
+            sys.exit('swap needs a second tile index or a direction, e.g. '
+                     "'coomplexer ctl swap 1 2' or 'coomplexer ctl swap 2 left'")
+        if args.value2.lower() in DIRECTIONS:
+            found = neighbour(pairs, first, args.value2.lower())
+            if found is None:
+                sys.exit(f'Tile {first} has no neighbour to the '
+                         f'{args.value2.lower()}.')
+            second = found
+        else:
+            second = _tile_index(args.value2, pairs, 'swap')
+
+    if first == second:
+        return {}
+    geoms = {record['index']: tile.geometry for record, tile in pairs}
+    return {first: geoms[second], second: geoms[first]}
+
+
+def cmd_layout(args, targets: list[dict]) -> None:
+    """swap / rotate / promote: rearrange a wall without disturbing playback."""
+    if sys.platform != 'win32':
+        sys.exit('Rearranging tiles is Windows-only; on other platforms the '
+                 'window manager owns tile placement.')
+    moved = walls = 0
+    for data in targets:
+        pairs = live_tiles(data)
+        if not pairs:
+            log.warning(f"Session {data['id']} has no tile geometry recorded "
+                        f'(it predates this feature) -- relaunch it to '
+                        f'rearrange it.')
+            continue
+        count = apply_arrangement(data, plan_arrangement(args, pairs))
+        if count:
+            walls += 1
+            moved += count
+    if not moved:
+        print('Nothing moved.')
+        return
+    where = f'{walls} walls' if walls > 1 else f'session {targets[0]["id"]}'
+    print(f'{args.action} -> moved {moved} tile(s) of {where}')
 
 
 def cmd_ctl(args) -> None:
@@ -952,6 +1184,13 @@ def cmd_ctl(args) -> None:
         report_closed(targets, close_walls(targets))
         return
 
+    if args.action in LAYOUT_ACTIONS:
+        cmd_layout(args, targets)
+        return
+
+    if getattr(args, 'value2', None) is not None:
+        sys.exit(f'{args.action} takes at most one value '
+                 f'(got {args.value2!r}).')
     command = build_ctl_command(args.action, args.value)
     reached = total = 0
     for data in targets:

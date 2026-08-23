@@ -34,6 +34,14 @@ Splits one or more monitors into `COLS x ROWS` grids and launches one borderless
 
 `-D` picks the monitor(s): a 1-based index (`-D 2`), a comma list (`-D 1,2`), or `all` to span every monitor. One `-g` layout repeats on each selected monitor; a comma list of layouts (`-g 3x1,2x2`) pairs one layout per monitor, in `-D` order. Files are dealt round-robin across the combined wall.
 
+`-S/--size` keeps only files of at least that many megabytes, as a cheap
+stand-in for "long or high quality" — `-S 100` drops everything under 100 MB. It
+is a `stat`, not a probe, so it runs *before* the `-p/-L` orientation filter and
+every file it drops is one the probe never has to open. A megabyte here is
+1024×1024 bytes, matching what a file manager shows. URLs have no local size and
+pass through unmeasured (the count is logged); a local file that cannot be
+measured is dropped, since it would fail to open in mpv anyway.
+
 `PATH` can be any mix of:
 
 - **folders** — scanned for media (add `-r` to recurse)
@@ -41,7 +49,9 @@ Splits one or more monitors into `COLS x ROWS` grids and launches one borderless
 - **`.m3u` / `.m3u8` playlists** — local paths and URLs inside are honored
 - **URLs** — passed through to mpv (which resolves them with its embedded yt-dlp)
 
-Inputs can also (or only) be given as `-a/--append PATH` flags — identical to the positionals, just repeatable anywhere in the command line. At least one input is required either way. This is the easy way to combine several already-generated playlists (and folders) into one wall; add `-o` to also save the merged playlist.
+Inputs can also (or only) be given as `-a/--append PATH` flags — identical to the positionals, just repeatable anywhere in the command line. This is the easy way to combine several already-generated playlists (and folders) into one wall; add `-o` to also save the merged playlist. Give grid no input at all and the wall comes up empty instead, as described next.
+
+Given **no input** (no `PATH`, no `-a/--append`, no `--recent`), grid opens the tiles with nothing loaded: `coomplexer grid -g 2x2 -D 2` puts four idle mpv windows on monitor 2, ready for you to drag video files onto by hand. `--empty` asks for the same thing explicitly. A plain drop replaces that tile's playlist and a Shift+drop appends to it, which is mpv's own drag-and-drop behaviour. The tiles are pinned, sized and controllable exactly like a normal wall, so `ctl` and `stop` work on them as usual. Because there is no file list, the flags that pick or reshape one (`-t`, `-r`, `-p`, `-L`, `--limit`, `-o`, `-n`, `--no-split`, `--no-shuffle`) are refused rather than silently ignored.
 
 ### Options
 
@@ -59,9 +69,11 @@ Inputs can also (or only) be given as `-a/--append PATH` flags — identical to 
 | `-p, --portrait` | off | keep only portrait media (probes dimensions, cached) |
 | `-L, --landscape` | off | keep only landscape media (probes dimensions, cached) |
 | `--no-shuffle` | off | keep sorted order instead of shuffling |
+| `--empty` | off | open the tiles with nothing loaded, as drop targets for dragging files in by hand (implied when no `PATH`, `-a/--append` or `--recent` is given) |
 | `--no-split` | off | don't deal the results round-robin: every tile plays the whole playlist, reshuffled per tile (`--no-shuffle` makes them mirror one order) |
 | `--no-loop` | off | don't loop each tile's playlist |
 | `--fit` | off | letterbox media instead of crop-to-fill |
+| `-S, --size MB` | — | keep only files of at least MB megabytes — a cheap stand-in for long or high-quality. URLs pass through unmeasured |
 | `--limit N` | — | play at most N files |
 | `-o, --save [FILE.m3u]` | — | also write the final playlist to a file; a bare `-o` auto-names it into the playlists dir |
 | `-n, --dry-run` | off | list what would play, then exit |
@@ -96,8 +108,20 @@ coomplexer grid C:\videos -D all
 # window in its own random order
 coomplexer grid favorites.m3u -g 3x2 --no-split
 
+# Only the substantial files: anything under 100 MB is dropped
+coomplexer grid C:\videos -S 100
+
+# ...combined with the other filters, and saved as a playlist to reuse
+coomplexer grid C:\videos -t videos -p -S 250 -o
+
 # Monitors 1 and 2, each with its own layout (paired in -D order)
 coomplexer grid C:\videos -D 1,2 -g 3x1,2x2
+
+# Four empty players on monitor 2, to drag files onto yourself
+coomplexer grid -g 2x2 -D 2
+
+# The same, said out loud
+coomplexer grid --empty -g 2x2 -D 2
 
 # With [profiles.default] configured, this can be a 3x1 muted half-speed wall
 coomplexer grid playlists\260702_scrape_kpopfap_eunha_n99_1782978416.m3u
@@ -279,10 +303,10 @@ coomplexer db export --profile portrait-wall --limit 25
 ## ctl — control a running wall
 
 ```
-coomplexer ctl ACTION [VALUE] [-S ID]
+coomplexer ctl ACTION [VALUE] [VALUE2] [-S ID]
 ```
 
-Sends a command to every tile of a running wall over mpv's IPC channel, so a wall can be paused, skipped or re-tuned without clicking into its windows. Targets the most recently launched wall unless `-S` names another (`coomplexer stop --list` shows the ids).
+Sends a command to every tile of a running wall over mpv's IPC channel, so a wall can be paused, skipped or re-tuned without clicking into its windows. A `stack` window counts as a one-tile wall and answers the same commands. Targets the most recently launched wall unless `-S` names another (`coomplexer stop --list` shows the ids).
 
 | Action | Effect |
 |--------|--------|
@@ -293,12 +317,74 @@ Sends a command to every tile of a running wall over mpv's IPC channel, so a wal
 | `speed N` | playback speed (e.g. `1.5`, `0.5`) |
 | `volume N` | volume 0–100 |
 | `mute` / `unmute` | mute state |
+| `swap A B` | trade the positions of two tiles |
+| `swap A DIRECTION` | trade with the tile `left`, `right`, `up` or `down` of A |
+| `promote A` | move tile A to the first slot |
+| `rotate [N]` | shift every tile N places (default 1; negative goes back) |
 
 ```console
 coomplexer ctl toggle           # pause/resume the wall you just opened
 coomplexer ctl speed 1.5
 coomplexer ctl volume 40
 coomplexer ctl next -S 6a66dec  # a specific wall, by id or id prefix
+```
+
+### Rearranging a wall
+
+The last four actions move **windows**, not content. Nothing reloads, nothing
+re-seeks, and audio never gaps — the tiles keep playing untouched while their
+frames trade places.
+
+```console
+coomplexer ctl swap 1 2         # in a 3x1: middle <-> right
+coomplexer ctl swap 2 left      # the same thing, said from tile 2
+coomplexer ctl promote 2        # bring tile 2 to the first slot
+coomplexer ctl rotate           # shift the whole wall one place
+coomplexer ctl rotate -1        # ...the other way
+```
+
+A **tile index** is the number in each window's title (`coomplexer grid 2 [...]`),
+counting from 0. It stays with the tile as it moves, so `swap 1 2` means the same
+two tiles however the wall is currently arranged.
+
+Directions resolve geometrically against the tile's current position: `left`
+finds the nearest tile in the same row band, so in a `3x2` wall it never picks
+the one diagonally above. Asking for a neighbour that does not exist is an error
+rather than a silent no-op:
+
+```console
+$ coomplexer ctl swap 0 left
+Tile 0 has no neighbour to the left.
+```
+
+Tiles of different sizes can be swapped — a wall built with `-D 1,2 -g 3x1,2x2`
+has cells of two shapes, and a swap resizes both windows as it moves them.
+
+Windows-only: elsewhere the window manager owns tile placement, and the command
+says so instead of pretending. Walls launched before this feature shipped recorded
+no tile geometry; they report `Nothing moved` and must be relaunched before they
+can be rearranged.
+
+### Doing it from the wall itself
+
+An optional mpv script, [`extras/coomplexer.lua`](extras/README.md), turns this
+into a keypress: focus a tile and press
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>&larr;</kbd> to trade places with the tile
+beside it. The script reads its own role and session id out of the window title,
+so it needs no configuration, and it binds nothing outside a coomplexer window.
+It also binds <kbd>Ctrl</kbd>+<kbd>0</kbd> to reset the view — `video-zoom` and
+`video-pan-x/y` back to 0, undoing a pinch-zoom and a pan — and, in a `stack`
+window, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>-</kbd> to change
+the source zoom `-z` sets at launch without reopening the source. Everything is
+also reachable over IPC:
+
+```console
+script-message-to coomplexer swap left
+script-message-to coomplexer promote
+script-message-to coomplexer rotate 1
+script-message-to coomplexer zoom 1.5     # a stack: straight to 1.5x
+script-message-to coomplexer zoom +0.25   # ...or step from where it is
+script-message-to coomplexer reset-view
 ```
 
 ### Named groups
@@ -581,6 +667,16 @@ coomplexer stack [options] INPUT [INPUT INPUT]
 
 Plays videos stacked in a single mpv window using its built-in filtergraph, looping forever. Takes **exactly 1 input** (tripled across the stack) **or 3 inputs**. By default the panes go side by side in a row; `-V/--vertical` stacks them one above the next in a column instead. The input can also be a single YouTube/page URL, which is resolved to direct streams with yt-dlp first.
 
+`-z` is not a decision you are stuck with: with
+[`extras/coomplexer.lua`](extras/README.md) installed,
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>=</kbd> / <kbd>-</kbd> change the zoom of a
+stack that is already playing. It rewrites the crop in the running filtergraph,
+so the source is never reopened — a URL keeps playing rather than being
+re-resolved by yt-dlp — and <kbd>Ctrl</kbd>+<kbd>0</kbd> puts it back to the
+value `-z` launched with.
+
+The window is launched detached, the way `grid` launches a wall: the prompt comes back immediately and the stack keeps playing until you close it. It is recorded as a one-tile session, so `coomplexer ctl` drives it (`ctl pause`, `ctl speed 1.5`, `ctl volume 40`) and `coomplexer stop` closes it from the terminal. `ctl list` shows it alongside any walls, labelled `stack row` or `stack column`. The rearranging actions (`swap`, `promote`, `rotate`) do not apply — there is one window and nothing to trade places with.
+
 Local panes are normalized to the first input's display size on the axis the stack requires — a shared **height** for a row (`hstack`), a shared **width** for a column (`vstack`) — so mixed resolutions can be stacked together. The measurement happens after `-r`, since rotation swaps the two axes.
 
 ### Choosing a direction
@@ -614,6 +710,11 @@ coomplexer stack -D 3 https://youtu.be/XXXX
 
 # Same, zoomed 20% into the centre of the source
 coomplexer stack -D 3 -z 1.2 https://youtu.be/XXXX
+
+# The prompt returns straight away; drive or close the window from there
+coomplexer stack -D 3 -r 1 https://youtu.be/XXXX
+coomplexer ctl speed 1.0
+coomplexer stop
 
 # One file tripled at half speed
 coomplexer stack -s 0.5 clip.webm

@@ -143,6 +143,109 @@ def test_gather_inputs_dedupes_sorts_and_filters(tmp_path):
     assert all(f.endswith('.mp4') for f in videos)
 
 
+def _sized(tmp_path, name, mb):
+    path = tmp_path / name
+    path.write_bytes(b'\0' * int(mb * media.MB))
+    return str(path)
+
+
+def test_filter_min_size_keeps_the_big_ones(tmp_path):
+    tiny = _sized(tmp_path, 'tiny.mp4', 0.5)
+    exact = _sized(tmp_path, 'exact.mp4', 10)
+    big = _sized(tmp_path, 'big.mp4', 40)
+
+    assert media.filter_min_size([tiny, exact, big], 10) == [exact, big]
+    assert media.filter_min_size([tiny, exact, big], 0.25) == [tiny, exact, big]
+    assert media.filter_min_size([tiny, exact, big], 100) == []
+    # no floor given: the list is handed back untouched, not re-stat'd
+    assert media.filter_min_size([tiny], 0) == [tiny]
+
+
+def test_filter_min_size_passes_urls_and_drops_unreadable(tmp_path):
+    big = _sized(tmp_path, 'big.mp4', 40)
+    url = 'https://cdn.example.com/clip.mp4'
+    missing = str(tmp_path / 'gone.mp4')
+
+    # a URL has no local size to measure, so it is kept rather than guessed at;
+    # a file that cannot be stat'd would fail to open in mpv anyway
+    assert media.filter_min_size([url, big, missing], 10) == [url, big]
+
+
+def test_cmd_grid_size_filter_runs_before_the_probe(monkeypatch, tmp_path, capsys):
+    """-S drops files by stat, and the orientation probe never sees them."""
+    _sized(tmp_path, 'tiny.mp4', 0.5)
+    big = _sized(tmp_path, 'big.mp4', 40)
+    probed = []
+    monkeypatch.setattr(media_db, 'filter_orientation',
+                        lambda files, want_portrait, db_path=None:
+                        (probed.extend(files), files)[1])
+
+    grid.cmd_grid(argparse.Namespace(
+        paths=[str(tmp_path)], append=None, recent=None, empty=False,
+        type='videos', recursive=False, size=10, portrait=True, landscape=False,
+        db=None, index=False, no_shuffle=True, limit=None, save=None,
+        dry_run=True, grid=(3, 1), speed=1.0, volume=0, no_split=False))
+
+    out = capsys.readouterr().out
+    assert 'big.mp4' in out and 'tiny.mp4' not in out
+    assert probed == [big]          # the small file never reached the probe
+    assert 'at least 10 MB' in out
+
+
+def test_cmd_grid_size_filter_can_empty_the_selection(monkeypatch, tmp_path):
+    _sized(tmp_path, 'tiny.mp4', 0.5)
+
+    with pytest.raises(SystemExit) as exc:
+        grid.cmd_grid(argparse.Namespace(
+            paths=[str(tmp_path)], append=None, recent=None, empty=False,
+            type='videos', recursive=False, size=10, portrait=False,
+            landscape=False, db=None, index=False, no_shuffle=True, limit=None,
+            save=None, dry_run=True, grid=(3, 1), speed=1.0, volume=0,
+            no_split=False))
+    assert 'No files of at least 10 MB' in str(exc.value)
+
+
+def test_cmd_grid_size_tags_the_auto_named_playlist(monkeypatch, tmp_path):
+    _sized(tmp_path, 'big.mp4', 40)
+    out_dir = tmp_path / 'playlists'
+    monkeypatch.setattr(grid, 'DEFAULT_PLAYLIST_DIR', str(out_dir))
+
+    grid.cmd_grid(argparse.Namespace(
+        paths=[str(tmp_path)], append=None, recent=None, empty=False,
+        type='videos', recursive=False, size=1.5, portrait=False,
+        landscape=False, db=None, index=False, no_shuffle=True, limit=None,
+        save='', dry_run=True, grid=(3, 1), speed=1.0, volume=0,
+        no_split=False))
+
+    written = list(out_dir.glob('*.m3u'))
+    assert len(written) == 1
+    # formatted with %g, then slugified: a whole -S 100 tags the name '100mb',
+    # and a fractional floor keeps its digits with the dot turned into '_'
+    assert '1_5mb' in written[0].name
+
+
+def test_main_grid_size_flag_parses(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(grid, 'cmd_grid', lambda a: captured.update(vars(a)))
+    monkeypatch.setattr(sys, 'argv',
+                        ['coomplexer', 'grid', 'C:/videos', '-S', '100'])
+
+    cli.main()
+
+    assert captured['size'] == 100.0
+
+
+def test_main_grid_size_rejects_zero(monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv',
+                        ['coomplexer', 'grid', 'C:/videos', '--size', '0'])
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    assert 'greater than 0' in capsys.readouterr().err
+
+
 def test_build_mpv_command_immediate_window_and_cookies():
     args = argparse.Namespace(speed=1.0, volume=0, duration=10, no_loop=False,
                               fit=False, log=False, mpv_arg=None, cookies='firefox')
@@ -156,6 +259,20 @@ def test_build_mpv_command_immediate_window_and_cookies():
     args.cookies = None
     cmd = grid.build_mpv_command('p.m3u', grid.Tile(0, 0, 100, 100), args, 0)
     assert not any('cookies' in a for a in cmd)
+
+
+def test_build_mpv_command_empty_tile_is_idle():
+    args = argparse.Namespace(speed=1.0, volume=0, duration=10, no_loop=False,
+                              fit=False, log=False, mpv_arg=None, cookies=None)
+    cmd = grid.build_mpv_command('', grid.Tile(0, 0, 100, 100), args, 0)
+    # no playlist at all, and mpv told to sit there waiting for a drop
+    assert not any(a.startswith('--playlist=') for a in cmd)
+    assert '--idle=yes' in cmd
+    assert '--force-window=immediate' in cmd
+    # a tile with a playlist is unchanged
+    cmd = grid.build_mpv_command('p.m3u', grid.Tile(0, 0, 100, 100), args, 0)
+    assert '--playlist=p.m3u' in cmd
+    assert '--idle=yes' not in cmd
 
 
 def test_make_tiles_covers_monitor_exactly():
@@ -1361,14 +1478,54 @@ def test_main_grid_append_merges_with_positionals(tmp_path, monkeypatch, capsys)
     assert 'https://cdn.example.com/b.mp4' in out
 
 
-def test_main_grid_rejects_no_inputs(monkeypatch, capsys):
-    monkeypatch.setattr(sys, 'argv', ['coomplexer', 'grid', '-g', '3x1'])
+def test_main_grid_no_inputs_means_an_empty_wall(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(grid, 'cmd_grid', lambda a: captured.update(vars(a)))
+    monkeypatch.setattr(sys, 'argv',
+                        ['coomplexer', 'grid', '-g', '2x2', '-D', '2'])
+
+    cli.main()
+
+    assert captured['paths'] == [] and captured['empty'] is False
+    # the flag was not typed, but no input was given either
+    assert grid.empty_wall(argparse.Namespace(**captured))
+
+
+def test_empty_wall_recognizes_flag_and_missing_inputs():
+    def args(**kw):
+        base = dict(paths=[], append=None, recent=None, empty=False)
+        return argparse.Namespace(**{**base, **kw})
+
+    assert grid.empty_wall(args())
+    assert grid.empty_wall(args(empty=True))
+    assert not grid.empty_wall(args(paths=['C:/videos']))
+    assert not grid.empty_wall(args(append=['a.m3u']))
+    assert not grid.empty_wall(args(recent=''))       # bare --recent
+
+
+def test_main_grid_empty_rejects_inputs(monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv',
+                        ['coomplexer', 'grid', '--empty', 'C:/videos'])
 
     with pytest.raises(SystemExit) as exc:
         cli.main()
 
     assert exc.value.code == 2
-    assert 'at least one input' in capsys.readouterr().err
+    assert 'cannot be combined with PATH' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('flag', ['-t', '--limit', '--no-shuffle', '-n'])
+def test_main_grid_empty_rejects_file_flags(monkeypatch, capsys, flag):
+    argv = ['coomplexer', 'grid', '-g', '2x2', flag]
+    if flag in ('-t', '--limit'):
+        argv.append('videos' if flag == '-t' else '5')
+    monkeypatch.setattr(sys, 'argv', argv)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    assert 'nothing to act on' in capsys.readouterr().err
 
 
 def test_main_rejects_scrape_output_dir_without_download(monkeypatch, capsys):
@@ -1509,20 +1666,36 @@ def test_build_stack_lavfi_defaults_to_a_horizontal_row():
             == stack.build_stack_lavfi(None, 1920, [1, 2, 3], None, vertical=False))
 
 
-def _fake_mpv_run(captured, returncode=0):
-    """Stand-in for subprocess.run that records the command and reports an
-    exit status, the way cmd_stack now inspects it."""
-    def run(cmd, *a, **kw):
+def _no_subprocess_run(*a, **kw):
+    raise AssertionError('cmd_stack must not run mpv in the foreground')
+
+
+def _fake_mpv_launch(monkeypatch, captured, pid=4242):
+    """Stand-in for the detached mpv launch cmd_stack does.
+
+    Records the command line, and keeps the session manifest out of the real
+    user data dir -- cmd_stack writes one now so ctl/stop can find the window.
+    """
+    class FakeProc:
+        pass
+    FakeProc.pid = pid
+
+    def popen(cmd, *a, **kw):
         captured['cmd'] = cmd
-        return types.SimpleNamespace(returncode=returncode)
-    return run
+        return FakeProc()
+
+    monkeypatch.setattr(subprocess, 'Popen', popen)
+    monkeypatch.setattr(session, 'prune', lambda: None)
+    monkeypatch.setattr(session, 'save',
+                        lambda sid, tiles, meta: captured.update(
+                            {'session': sid, 'tiles': tiles, 'meta': meta}))
 
 
 def test_cmd_stack_scales_local_inputs_to_first_height(monkeypatch):
     captured = {}
     monkeypatch.setattr(media, 'probe_dimensions', lambda path: (1080, 1920))
     monkeypatch.setattr(media, 'has_audio', lambda path: True)
-    monkeypatch.setattr(subprocess, 'run', _fake_mpv_run(captured))
+    _fake_mpv_launch(monkeypatch, captured)
 
     args = argparse.Namespace(
         inputs=['a.mp4', 'b.mp4', 'c.mp4'],
@@ -1545,7 +1718,7 @@ def test_cmd_stack_drops_audio_for_silent_panes(monkeypatch):
     captured = {}
     monkeypatch.setattr(media, 'probe_dimensions', lambda path: (1080, 1920))
     monkeypatch.setattr(media, 'has_audio', lambda path: path != 'c.mp4')
-    monkeypatch.setattr(subprocess, 'run', _fake_mpv_run(captured))
+    _fake_mpv_launch(monkeypatch, captured)
 
     stack.cmd_stack(argparse.Namespace(
         inputs=['a.mp4', 'b.mp4', 'c.mp4'], rotate=None, speed=0.4, cookies=None))
@@ -1561,7 +1734,7 @@ def test_cmd_stack_vertical_stacks_local_inputs_into_a_column(monkeypatch):
     captured = {}
     monkeypatch.setattr(media, 'probe_dimensions', lambda path: (1920, 1080))
     monkeypatch.setattr(media, 'has_audio', lambda path: True)
-    monkeypatch.setattr(subprocess, 'run', _fake_mpv_run(captured))
+    _fake_mpv_launch(monkeypatch, captured)
 
     stack.cmd_stack(argparse.Namespace(
         inputs=['a.mp4', 'b.mp4', 'c.mp4'], rotate=None, speed=0.4,
@@ -1578,7 +1751,7 @@ def test_cmd_stack_without_vertical_still_builds_a_row(monkeypatch):
     captured = {}
     monkeypatch.setattr(media, 'probe_dimensions', lambda path: (1920, 1080))
     monkeypatch.setattr(media, 'has_audio', lambda path: True)
-    monkeypatch.setattr(subprocess, 'run', _fake_mpv_run(captured))
+    _fake_mpv_launch(monkeypatch, captured)
 
     stack.cmd_stack(argparse.Namespace(
         inputs=['a.mp4', 'b.mp4', 'c.mp4'], rotate=None, speed=0.4, cookies=None))
@@ -1590,7 +1763,7 @@ def test_cmd_stack_without_vertical_still_builds_a_row(monkeypatch):
 
 def test_cmd_stack_vertical_url_splits_into_a_column(monkeypatch):
     captured = {}
-    monkeypatch.setattr(subprocess, 'run', _fake_mpv_run(captured))
+    _fake_mpv_launch(monkeypatch, captured)
 
     stack.cmd_stack(argparse.Namespace(
         inputs=['https://youtu.be/XXXX'], rotate=None, speed=0.4, zoom=None,
@@ -1620,7 +1793,7 @@ def test_cmd_stack_zooms_a_url_before_the_split(monkeypatch):
     """All three URL panes are copies of one source, so one crop ahead of the
     split covers the row -- and nothing rescales it back up."""
     captured = {}
-    monkeypatch.setattr(subprocess, 'run', _fake_mpv_run(captured))
+    _fake_mpv_launch(monkeypatch, captured)
 
     stack.cmd_stack(argparse.Namespace(
         inputs=['https://youtu.be/XXXX'], rotate=None, speed=0.4, zoom=1.2,
@@ -1632,7 +1805,7 @@ def test_cmd_stack_zooms_a_url_before_the_split(monkeypatch):
 
 def test_cmd_stack_url_without_zoom_keeps_the_bare_split(monkeypatch):
     captured = {}
-    monkeypatch.setattr(subprocess, 'run', _fake_mpv_run(captured))
+    _fake_mpv_launch(monkeypatch, captured)
 
     stack.cmd_stack(argparse.Namespace(
         inputs=['https://youtu.be/XXXX'], rotate=None, speed=0.4, zoom=None,
@@ -1648,7 +1821,7 @@ def test_cmd_stack_pins_the_playback_state_against_the_user_mpv_conf(monkeypatch
     captured = {}
     monkeypatch.setattr(media, 'probe_dimensions', lambda path: (1080, 1920))
     monkeypatch.setattr(media, 'has_audio', lambda path: True)
-    monkeypatch.setattr(subprocess, 'run', _fake_mpv_run(captured))
+    _fake_mpv_launch(monkeypatch, captured)
 
     stack.cmd_stack(argparse.Namespace(
         inputs=['a.mp4'], rotate=None, speed=0.4, zoom=None, cookies=None))
@@ -1664,24 +1837,49 @@ def test_cmd_stack_pins_the_playback_state_against_the_user_mpv_conf(monkeypatch
     assert 'coomplexer-' in ipc  # private, never the mpv.conf's shared pipe
 
 
-def test_cmd_stack_reports_a_failing_mpv(monkeypatch):
-    """mpv exits 2 when it cannot load the file at all; exiting 0 silently made
-    a hard failure look like a window the user closed."""
+def test_cmd_stack_detaches_and_records_a_session(monkeypatch):
+    """The window outlives the command, so the prompt comes back and ctl/stop
+    can reach it: nothing is waited on, and a one-tile manifest is written."""
     captured = {}
     monkeypatch.setattr(media, 'probe_dimensions', lambda path: (1080, 1920))
     monkeypatch.setattr(media, 'has_audio', lambda path: True)
-    monkeypatch.setattr(subprocess, 'run', _fake_mpv_run(captured, returncode=2))
+    # a wait would raise: the launch must not touch the process again
+    monkeypatch.setattr(subprocess, 'run', _no_subprocess_run)
+    _fake_mpv_launch(monkeypatch, captured, pid=91)
 
-    with pytest.raises(SystemExit) as excinfo:
-        stack.cmd_stack(argparse.Namespace(
-            inputs=['a.mp4'], rotate=None, speed=0.4, cookies=None))
-    assert 'status 2' in str(excinfo.value)
+    stack.cmd_stack(argparse.Namespace(
+        inputs=['a.mp4'], rotate=None, speed=0.4, cookies=None))
+
+    sid = captured['session']
+    assert captured['tiles'] == [{'index': 0, 'pid': 91,
+                                  'ipc': session.ipc_path(sid, 0),
+                                  'playlist': '', 'geom': ''}]
+    assert captured['meta']['layout'] == 'stack row'
+    assert captured['meta']['files'] == 1
+    # the window carries the session marker, so `stop --all` can sweep it
+    assert f'--title=coomplexer stack [{sid}]' in captured['cmd']
+    assert f'--input-ipc-server={session.ipc_path(sid, 0)}' in captured['cmd']
+
+
+def test_cmd_stack_vertical_records_a_column(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(media, 'probe_dimensions', lambda path: (1920, 1080))
+    monkeypatch.setattr(media, 'has_audio', lambda path: True)
+    _fake_mpv_launch(monkeypatch, captured)
+
+    stack.cmd_stack(argparse.Namespace(
+        inputs=['a.mp4', 'b.mp4', 'c.mp4'], rotate=None, speed=0.4,
+        cookies=None, vertical=True))
+
+    assert captured['meta']['layout'] == 'stack column'
+    assert captured['meta']['files'] == 3
+
 
 def test_cmd_stack_url_mode_uses_mpv_ytdl_hook(monkeypatch):
     """Page URLs go straight to mpv (its ytdl hook forwards the HTTP headers
     googlevideo demands); no yt-dlp -g pre-resolution."""
     captured = {}
-    monkeypatch.setattr(subprocess, 'run', _fake_mpv_run(captured))
+    _fake_mpv_launch(monkeypatch, captured)
 
     args = argparse.Namespace(
         inputs=['https://youtu.be/xyz'],
@@ -1709,22 +1907,57 @@ def test_cmd_stack_url_mode_uses_mpv_ytdl_hook(monkeypatch):
     assert not any('format-sort' in a for a in captured['cmd'])
 
 
+def test_cmd_grid_empty_launches_idle_tiles(monkeypatch, tmp_path):
+    class Mon:
+        name, x, y, width, height = 'DISPLAY1', 0, 0, 1920, 1080
+
+    launched = []
+    monkeypatch.setattr(grid, 'pick_monitors', lambda display: [Mon])
+    monkeypatch.setattr(grid, 'tiling_area', lambda monitor, hidden: Mon)
+    monkeypatch.setattr(grid, 'monitor_indices', lambda picked: [1])
+    monkeypatch.setattr(grid, 'pin_window', lambda pid, tile: None)
+    monkeypatch.setattr(grid, '_session_tmp_dir', lambda: str(tmp_path))
+    monkeypatch.setattr(grid.session, 'save',
+                        lambda sid, tiles, meta: launched.append((tiles, meta)))
+    monkeypatch.setattr(grid.session, 'prune', lambda: None)
+
+    class FakeProc:
+        pid = 7
+
+    monkeypatch.setattr(subprocess, 'Popen',
+                        lambda cmd, **kw: (launched.append(cmd), FakeProc())[1])
+
+    args = argparse.Namespace(
+        paths=[], append=None, recent=None, empty=True, grid=(2, 2), tiles=None,
+        display=[2], speed=1.0, volume=0, duration=10, no_loop=False, fit=False,
+        log=False, mpv_arg=None, cookies=None, no_split=False, no_shuffle=False,
+        hide_taskbar=False, name='')
+    grid.cmd_grid(args)
+
+    cmds = [item for item in launched if isinstance(item, list)]
+    assert len(cmds) == 4                       # 2x2, not trimmed to 0 files
+    for cmd in cmds:
+        assert '--idle=yes' in cmd
+        assert not any(a.startswith('--playlist=') for a in cmd)
+    # no per-tile m3u was written for a wall that plays nothing
+    assert list(tmp_path.glob('*.m3u')) == []
+
+    tiles, meta = next(item for item in launched if isinstance(item, tuple))
+    assert meta['empty'] is True and meta['files'] == 0
+    assert all(t['playlist'] == '' for t in tiles)
+    assert [t['geom'] for t in tiles] == ['960x540+0+0', '960x540+960+0',
+                                          '960x540+0+540', '960x540+960+540']
+
+
 def test_cmd_stack_display_fills_and_pins_the_monitor(monkeypatch):
     captured = {}
     monkeypatch.setattr(media, 'probe_dimensions', lambda path: (1080, 1920))
+    monkeypatch.setattr(media, 'has_audio', lambda path: True)
     monkeypatch.setattr(grid, 'display_tile',
                         lambda display: grid.Tile(1920, 0, 1280, 720))
     monkeypatch.setattr(grid, 'pin_window',
                         lambda pid, tile: captured.update({'pinned': pid}))
-
-    class FakeProc:
-        pid = 42
-
-        def wait(self):
-            captured['waited'] = True
-
-    monkeypatch.setattr(subprocess, 'Popen',
-                        lambda cmd: (captured.update({'cmd': cmd}), FakeProc())[1])
+    _fake_mpv_launch(monkeypatch, captured, pid=42)
 
     args = argparse.Namespace(inputs=['a.mp4'], rotate=None, speed=0.4,
                               cookies=None, display=[2])
@@ -1734,7 +1967,10 @@ def test_cmd_stack_display_fills_and_pins_the_monitor(monkeypatch):
     assert '--geometry=1280x720+1920+0' in cmd
     assert '--no-border' in cmd and '--force-window=immediate' in cmd
     assert captured['pinned'] == 42
-    assert captured['waited']
+    # -D is the only case where coomplexer knows where the window went, so it
+    # is the only case that records a rect
+    assert captured['tiles'][0]['geom'] == '1280x720+1920+0'
+    assert captured['meta']['displays'] == [2]
 
 
 # ----------------------------------------------------------------- config
@@ -3504,6 +3740,195 @@ def test_ctl_session_and_all_are_mutually_exclusive(capsys):
     with pytest.raises(SystemExit):
         parser.parse_args(['ctl', 'pause', '-S', 'office', '--all'])
     assert 'not allowed with' in capsys.readouterr().err
+
+
+# ------------------------------------------------------- rearranging a wall
+
+def _wall(*geoms, session_id='w1'):
+    """A live wall whose tile i sits at geoms[i]."""
+    return {'id': session_id, 'name': '', 'created': 100.0,
+            'tiles': [{'index': i, 'pid': 100 + i, 'ipc': f'pipe-{i}',
+                       'playlist': f'p{i}.m3u', 'geom': g}
+                      for i, g in enumerate(geoms)]}
+
+
+ROW = ('480x270+0+0', '480x270+500+0', '480x270+1000+0')          # a 3x1
+BLOCK = ('480x270+0+0', '480x270+500+0',                          # a 2x2
+         '480x270+0+300', '480x270+500+300')
+
+
+def _pairs(*geoms):
+    """(record, Tile) pairs straight from geometries, skipping the liveness
+    filter -- visual_order and neighbour are pure and deserve pure tests."""
+    return [(record, grid.Tile.parse(record['geom']))
+            for record in _wall(*geoms)['tiles']]
+
+
+def _ns(action, value=None, value2=None):
+    return argparse.Namespace(action=action, value=value, value2=value2,
+                              session=None, all=False)
+
+
+def _moved(monkeypatch, data, args):
+    """Run a rearrangement, capturing what would have been pinned."""
+    pinned = []
+    monkeypatch.setattr(grid, 'pin_window',
+                        lambda pid, tile: pinned.append((pid, tile.geometry)))
+    monkeypatch.setattr(session, 'pid_alive', lambda pid: True)
+    monkeypatch.setattr(session, 'save', lambda *a, **k: None)
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    grid.cmd_layout(args, [data])
+    return dict(pinned)
+
+
+def test_tile_geometry_round_trips():
+    tile = grid.Tile(x=12, y=34, w=560, h=780)
+    assert grid.Tile.parse(tile.geometry) == tile
+    assert grid.Tile.parse('480x270+-8+-8') == grid.Tile(x=-8, y=-8, w=480, h=270)
+    with pytest.raises(ValueError):
+        grid.Tile.parse('not a rect')
+
+
+def test_visual_order_is_reading_order():
+    ordered = [r['index'] for r, _ in grid.visual_order(_pairs(*BLOCK))]
+    assert ordered == [0, 1, 2, 3]
+    # scrambled input, same answer
+    scrambled = grid.visual_order(_pairs(*reversed(BLOCK)))
+    assert [t.geometry for _, t in scrambled] == list(BLOCK)
+
+
+@pytest.mark.parametrize('index, direction, expected', [
+    (1, 'left', 0), (1, 'right', 2), (0, 'left', None), (2, 'right', None),
+    (0, 'up', None), (0, 'down', None),          # a 3x1 has no rows to cross
+])
+def test_neighbour_in_a_row(index, direction, expected):
+    assert grid.neighbour(_pairs(*ROW), index, direction) == expected
+
+
+@pytest.mark.parametrize('index, direction, expected', [
+    (0, 'right', 1), (0, 'down', 2), (3, 'up', 1), (3, 'left', 2),
+    (0, 'up', None), (1, 'right', None),
+])
+def test_neighbour_in_a_block_never_goes_diagonal(index, direction, expected):
+    assert grid.neighbour(_pairs(*BLOCK), index, direction) == expected
+
+
+def test_swap_two_tiles_by_index(monkeypatch):
+    data = _wall(*ROW)
+    pinned = _moved(monkeypatch, data, _ns('swap', '1', '2'))
+    assert pinned == {101: ROW[2], 102: ROW[1]}
+    # the manifest now describes the new arrangement
+    assert [t['geom'] for t in data['tiles']] == [ROW[0], ROW[2], ROW[1]]
+
+
+def test_swap_with_a_direction(monkeypatch):
+    """The gesture from a tile: 'trade places with the one on my left'."""
+    data = _wall(*ROW)
+    pinned = _moved(monkeypatch, data, _ns('swap', '2', 'left'))
+    assert pinned == {102: ROW[1], 101: ROW[2]}
+
+
+def test_swap_at_the_edge_is_refused(monkeypatch):
+    monkeypatch.setattr(session, 'pid_alive', lambda pid: True)
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    with pytest.raises(SystemExit, match='no neighbour to the left'):
+        grid.cmd_layout(_ns('swap', '0', 'left'), [_wall(*ROW)])
+
+
+def test_swapping_a_tile_with_itself_moves_nothing(monkeypatch, capsys):
+    pinned = _moved(monkeypatch, _wall(*ROW), _ns('swap', '1', '1'))
+    assert pinned == {}
+    assert 'Nothing moved' in capsys.readouterr().out
+
+
+def test_promote_brings_a_tile_to_the_first_slot(monkeypatch):
+    data = _wall(*ROW)
+    pinned = _moved(monkeypatch, data, _ns('promote', '2'))
+    assert pinned == {102: ROW[0], 100: ROW[2]}
+
+
+def test_rotate_shifts_every_tile_one_place(monkeypatch):
+    data = _wall(*ROW)
+    pinned = _moved(monkeypatch, data, _ns('rotate'))
+    # tile 1 takes slot 0, tile 2 takes slot 1, tile 0 wraps to slot 2
+    assert pinned == {101: ROW[0], 102: ROW[1], 100: ROW[2]}
+
+
+def test_rotate_backwards(monkeypatch):
+    pinned = _moved(monkeypatch, _wall(*ROW), _ns('rotate', '-1'))
+    assert pinned == {102: ROW[0], 100: ROW[1], 101: ROW[2]}
+
+
+def test_rotate_a_full_turn_moves_nothing(monkeypatch):
+    assert _moved(monkeypatch, _wall(*ROW), _ns('rotate', '3')) == {}
+
+
+def test_rearranging_keeps_the_wall_at_its_original_age(monkeypatch):
+    """A swap must not make the wall look freshly launched: 'created' orders
+    the session list and gates pruning."""
+    data = _wall(*ROW)
+    saved = {}
+    monkeypatch.setattr(grid, 'pin_window', lambda pid, tile: None)
+    monkeypatch.setattr(session, 'pid_alive', lambda pid: True)
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    monkeypatch.setattr(session, 'save',
+                        lambda sid, tiles, meta: saved.update(meta))
+    grid.cmd_layout(_ns('swap', '0', '1'), [data])
+    assert saved['created'] == 100.0
+
+
+def test_dead_tiles_are_left_out_of_the_arrangement(monkeypatch):
+    data = _wall(*ROW)
+    monkeypatch.setattr(session, 'pid_alive', lambda pid: pid != 101)
+    assert [r['index'] for r, _ in grid.live_tiles(data)] == [0, 2]
+
+
+def test_a_wall_without_geometry_is_reported_not_crashed(monkeypatch, capsys):
+    """Walls launched before geometry was persisted cannot be rearranged."""
+    data = {'id': 'old', 'created': 1.0,
+            'tiles': [{'index': 0, 'pid': 1, 'ipc': 'p'}]}
+    monkeypatch.setattr(session, 'pid_alive', lambda pid: True)
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    grid.cmd_layout(_ns('swap', '0', '1'), [data])
+    assert 'Nothing moved' in capsys.readouterr().out
+
+
+def test_rearranging_is_refused_off_windows(monkeypatch):
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    with pytest.raises(SystemExit, match='Windows-only'):
+        grid.cmd_layout(_ns('swap', '0', '1'), [_wall(*ROW)])
+
+
+def test_swap_rejects_an_unknown_tile(monkeypatch):
+    monkeypatch.setattr(session, 'pid_alive', lambda pid: True)
+    monkeypatch.setattr(sys, 'platform', 'win32')
+    with pytest.raises(SystemExit, match='No live tile 9'):
+        grid.cmd_layout(_ns('swap', '9', '0'), [_wall(*ROW)])
+    with pytest.raises(SystemExit, match='needs a second tile index'):
+        grid.cmd_layout(_ns('swap', '0', None), [_wall(*ROW)])
+
+
+def test_layout_actions_are_not_sent_to_mpv():
+    for action in grid.LAYOUT_ACTIONS:
+        assert action in grid.CTL_ACTIONS
+        assert action not in grid.CTL_COMMANDS
+
+
+def test_ctl_parser_accepts_the_rearrangement_actions():
+    parser, _ = cli.build_parser()
+    args = parser.parse_args(['ctl', 'swap', '1', '2'])
+    assert (args.action, args.value, args.value2) == ('swap', '1', '2')
+    args = parser.parse_args(['ctl', 'swap', '2', 'left', '-S', 'office'])
+    assert (args.value, args.value2, args.session) == ('2', 'left', 'office')
+    assert parser.parse_args(['ctl', 'rotate']).value is None
+    assert parser.parse_args(['ctl', 'promote', '2']).value == '2'
+
+
+def test_a_second_value_is_refused_for_ordinary_actions(monkeypatch):
+    monkeypatch.setattr(session, 'live_sessions', lambda: [_wall(*ROW)])
+    monkeypatch.setattr(session, 'pid_alive', lambda pid: True)
+    with pytest.raises(SystemExit, match='takes at most one value'):
+        grid.cmd_ctl(_ns('speed', '1.5', 'extra'))
 
 
 # ------------------------------------------------------- youtube shorts source

@@ -11,7 +11,7 @@ A single CLI suite that bundles three media tools around mpv:
           stats, index folders without launching anything, or export fresh
           .m3u playlists by type/orientation straight from the index.
 
-  stop    Close every running grid tile in one go.
+  stop    Close every running grid tile in one go (stack windows too).
 
   scrape  Scrape a site for video posts. --source reddit (default) takes a
           subreddit (whole or a search term) straight from old.reddit's
@@ -105,7 +105,9 @@ examples:
     coomplexer grid C:\videos                      2x2 grid, everything in folder
     coomplexer grid C:\videos -g 3x2 -s 0.5        3 cols x 2 rows, half speed
     coomplexer grid C:\pics -t images -d 5 -r      recursive images, 5s each
+    coomplexer grid C:\videos -S 100               only files of 100 MB or more
     coomplexer grid playlist.m3u -p -v 50          portrait-only, 50% volume
+    coomplexer grid -g 2x2 -D 2                    4 empty players to drop files onto
     coomplexer grid C:\a C:\b --dry-run            list what would play, don't launch
     coomplexer grid C:\videos --profile night      apply a config.toml profile
     coomplexer stop                                close all running grid tiles
@@ -395,6 +397,10 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
                         help='open only the first N tiles of the -g layout, keeping '
                              'their cell size: -g 3x1 --tiles 1 gives one portrait '
                              'window holding every file (default: all tiles)')
+    p_grid.add_argument('--empty', action='store_true',
+                        help='open the tiles with nothing loaded, as drop targets '
+                             'for dragging files in by hand (implied when grid is '
+                             'given no PATH, -a/--append or --recent)')
     p_grid.add_argument('--no-split', action='store_true',
                         help="don't deal the results round-robin across the "
                              'tiles: every window gets the whole playlist '
@@ -424,6 +430,11 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
                         help="don't loop each tile's playlist")
     p_grid.add_argument('--fit', action='store_true',
                         help='letterbox media instead of crop-to-fill')
+    p_grid.add_argument('-S', '--size', type=positive_float, metavar='MB',
+                        help='keep only files of at least MB megabytes, as a '
+                             'cheap stand-in for long or high-quality: -S 100 '
+                             'drops anything under 100 MB. URLs have no local '
+                             'size and pass through unmeasured')
     p_grid.add_argument('--limit', type=positive_int, metavar='N',
                         help='play at most N files')
     p_grid.add_argument('-o', '--save', nargs='?', const='', default=None,
@@ -584,7 +595,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
     p_ctl = sub.add_parser(
         'ctl', help='list and control running walls (pause, next, speed, stop)',
         description='Send a command to every tile of a running wall over '
-                    "mpv's IPC channel. 'list' shows what is running, grouped "
+                    "mpv's IPC channel; a stack window is a one-tile wall "
+                    "and answers the same commands. 'list' shows what is "
+                    'running, grouped '
                     'by the --name each wall was launched with, and which '
                     'display it is on. Targets the most recent wall unless -S '
                     'names another; because -S also takes a group name, one '
@@ -599,13 +612,27 @@ def build_parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.Argument
                '  coomplexer ctl speed 1.5\n'
                '  coomplexer ctl volume 40 -S office   the whole "office" group\n'
                '  coomplexer ctl stop -S office    close every wall in it\n'
-               '  coomplexer ctl pause --all       every wall on the machine',
+               '  coomplexer ctl pause --all       every wall on the machine\n'
+               '\n'
+               'rearranging a wall (Windows; playback is never interrupted):\n'
+               '  coomplexer ctl swap 1 2          trade two tiles by index\n'
+               '  coomplexer ctl swap 2 left       trade with the tile beside it\n'
+               '  coomplexer ctl promote 2         move tile 2 to the first slot\n'
+               '  coomplexer ctl rotate            shift every tile one place\n'
+               '  coomplexer ctl rotate -1         ...the other way',
         formatter_class=ColorHelpFormatter, **_PARSER_KWARGS)
     p_ctl.add_argument('action', choices=sorted(grid.CTL_ACTIONS),
                        help='list, stop, pause, resume, toggle, next, prev, '
-                            'speed VALUE, volume VALUE, mute, unmute')
+                            'speed VALUE, volume VALUE, mute, unmute, '
+                            'swap A B|DIRECTION, promote A, rotate [N]')
     p_ctl.add_argument('value', nargs='?', metavar='VALUE',
-                       help='the number for speed (e.g. 1.5) or volume (0-100)')
+                       help='the number for speed (e.g. 1.5) or volume '
+                            '(0-100); the tile index for swap/promote; the '
+                            'number of places for rotate')
+    p_ctl.add_argument('value2', nargs='?', metavar='VALUE2',
+                       help="swap's second tile: another index, or one of "
+                            'left, right, up, down. Tile indices are the '
+                            "number shown in each window's title.")
     ctl_target = p_ctl.add_mutually_exclusive_group()
     ctl_target.add_argument('-S', '--session', metavar='NAME|ID',
                             help='a group name, a session id, or an id prefix; '
@@ -964,10 +991,35 @@ def validate_args(args, subparser, command_argv: list[str]) -> None:
                             "remove --no-resolve.")
 
     if args.command == 'grid':
-        if not args.paths and not args.append and args.recent is None:
-            subparser.error('grid needs at least one input: a positional PATH, '
-                            '-a/--append PATH, or --recent for the last saved '
-                            'playlist.')
+        empty = args.empty or not (args.paths or args.append
+                                   or args.recent is not None)
+        if args.empty and (args.paths or args.append or args.recent is not None):
+            subparser.error('--empty opens tiles with nothing loaded, so it '
+                            'cannot be combined with PATH, -a/--append or '
+                            '--recent. Drop the inputs, or drop --empty.')
+        if empty:
+            # every one of these picks or reshapes the file list, and there is
+            # no file list; silently ignoring them would look like a bug
+            ignored = [name for names, name in (
+                (('-t', '--type'), '-t/--type'),
+                (('-r', '--recursive'), '-r/--recursive'),
+                (('-p', '--portrait'), '-p/--portrait'),
+                (('-L', '--landscape'), '-L/--landscape'),
+                (('-S', '--size'), '-S/--size'),
+                (('--limit',), '--limit'),
+                (('-o', '--save'), '-o/--save'),
+                (('-n', '--dry-run'), '-n/--dry-run'),
+                (('--no-split',), '--no-split'),
+                (('--no-shuffle',), '--no-shuffle'),
+            ) if has_cli_option(command_argv, *names)]
+            if ignored:
+                how = ('--empty' if args.empty
+                       else 'grid with no PATH, -a/--append or --recent')
+                subparser.error(
+                    f'{", ".join(ignored)} {"has" if len(ignored) == 1 else "have"} '
+                    f'nothing to act on: {how} loads no files. '
+                    f'Give grid an input, or drop the flag'
+                    f'{"" if len(ignored) == 1 else "s"}.')
 
     if args.command == 'db':
         if args.action in ('stats', 'export') and args.paths:

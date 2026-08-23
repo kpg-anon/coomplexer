@@ -1,4 +1,9 @@
-"""stack - stack videos into one mpv window, in a row or a column (was ts.py)."""
+"""stack - stack videos into one mpv window, in a row or a column (was ts.py).
+
+The window is launched detached and recorded as a one-tile session, so it
+behaves like a grid wall: the prompt returns immediately, and `coomplexer
+ctl` and `coomplexer stop` can drive or close it.
+"""
 from __future__ import annotations
 
 import subprocess
@@ -94,6 +99,9 @@ def cmd_stack(args) -> None:
     vertical = getattr(args, 'vertical', False)
     display = getattr(args, 'display', None)
     tile = grid.display_tile(display) if display is not None else None
+    # one window, so one tile: index 0 of a session recorded like a wall's
+    session_id = session.new_session_id()
+    ipc = session.ipc_path(session_id, 0)
 
     if is_url(inputs[0]):
         if len(inputs) > 1:
@@ -162,8 +170,8 @@ def cmd_stack(args) -> None:
     cmd += ['--start=0', '--pause=no', '--keep-open=no',
             # when every stream fails to open (403s on expired/mismatched
             # googlevideo URLs), mpv would otherwise sit in its idle screen
-            # looking like a stopped player parked at the end. Exiting instead
-            # turns that into a non-zero status the caller reports.
+            # looking like a stopped player parked at the end. Exiting closes
+            # the window instead, which reads as 'it did not play'.
             '--idle=no',
             # this window is not a general-purpose player: keep user scripts
             # that rewrite the playlist out of it (grid does the same)
@@ -171,7 +179,13 @@ def cmd_stack(args) -> None:
             # a private control channel. A shared input-ipc-server in the
             # user's mpv.conf would otherwise let any attached IPC client
             # drive whichever mpv happens to own the pipe -- including this one.
-            f'--input-ipc-server={session.ipc_path(session.new_session_id(), 0)}']
+            f'--input-ipc-server={ipc}',
+            # the same session marker grid puts on its tiles, so `stop --all`
+            # can sweep a stack whose manifest was lost. No tile index: there
+            # is only one window, and extras/coomplexer.lua matches
+            # 'coomplexer grid N [id]' alone, so it stays disabled here -- a
+            # stack has no neighbour to swap places with.
+            f'--title=coomplexer stack [{session_id}]']
 
     if tile:
         # fill the -D monitor like a grid tile: borderless, with the window
@@ -179,19 +193,32 @@ def cmd_stack(args) -> None:
         cmd += [f'--geometry={tile.geometry}', '--no-border',
                 '--force-window=immediate']
 
+    displays = display if isinstance(display, list) else []
+    where = grid.format_displays(displays)
+    shape = 'column' if vertical else 'row'
+    log.info(f'Stacking {len(inputs)} input(s) into a {shape}'
+             + (f' on {where}' if where else ''))
+
     try:
-        if tile:
-            proc = subprocess.Popen(cmd)
-            grid.pin_window(proc.pid, tile)
-            rc = proc.wait()
-        else:
-            rc = subprocess.run(cmd).returncode
+        # detached, the way grid launches a wall: the window outlives this
+        # command and the prompt comes straight back. stdout and stderr go
+        # nowhere because mpv's status line would otherwise keep overwriting
+        # the shell prompt in the terminal it was launched from.
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
     except FileNotFoundError:
         sys.exit('mpv not found on PATH.')
+    if tile:
+        grid.pin_window(proc.pid, tile)
 
-    # mpv exits 2 when it could not load the file at all (a bad filtergraph,
-    # an unreadable input); saying nothing and exiting 0 makes a hard failure
-    # look like a video that just closed.
-    if rc:
-        sys.exit(f'mpv exited with status {rc} -- the stack did not play. '
-                 f'Try the inputs one at a time to find the unreadable one.')
+    # Recorded as a one-tile session, so `ctl` and `stop` reach this window the
+    # same way they reach a wall. 'geom' is only meaningful with -D: without it
+    # the OS placed the window and coomplexer does not know where it landed.
+    session.prune()
+    session.save(session_id,
+                 [{'index': 0, 'pid': proc.pid, 'ipc': ipc, 'playlist': '',
+                   'geom': tile.geometry if tile else ''}],
+                 {'name': '', 'layout': f'stack {"column" if vertical else "row"}',
+                  'files': len(inputs), 'monitors': where, 'displays': displays,
+                  'taskbar_hidden': False, 'work_area': None})
+    log.info(f'Session {session_id} (control it with: coomplexer ctl ...)')

@@ -4,7 +4,7 @@
 
 <p>
   <a href="https://pypi.org/project/coomplexer/"><img src="https://img.shields.io/pypi/v/coomplexer?logo=pypi&logoColor=white&label=PyPI&color=8b5cf6&cacheSeconds=3600" alt="PyPI"></a>
-  <a href="https://github.com/kpg-anon/coomplexer/blob/main/CHANGELOG.md"><img src="https://img.shields.io/badge/release-v1.11.0-8b5cf6" alt="Release v1.11.0"></a>
+  <a href="https://github.com/kpg-anon/coomplexer/blob/main/CHANGELOG.md"><img src="https://img.shields.io/badge/release-v1.12.0-8b5cf6" alt="Release v1.12.0"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-6f42c1" alt="Platforms">
@@ -107,11 +107,12 @@ coomplexer grid ~/videos                  # 3x1 wall (the default)
 coomplexer grid ~/videos -g 2x2           # 2 across, 2 down
 coomplexer grid ~/videos -g 3x2 -v 30     # 6 tiles at 30% volume
 coomplexer grid ~/pics -t images -d 5     # image slideshow, 5s per picture
+coomplexer grid -g 2x2                    # 4 empty players, drop files on them
 ```
 
 <img src="https://raw.githubusercontent.com/kpg-anon/coomplexer/main/screenshots/wall.png" alt="A 3x1 coomplexer wall: three mpv tiles playing side by side">
 
-Point it at anything: folders, individual files, `.m3u` playlists, URLs, or a mix. Files are shuffled and dealt round-robin, so no two tiles play the same thing — or pass `--no-split` and every tile draws from the full playlist, each in its own order.
+Point it at anything: folders, individual files, `.m3u` playlists, URLs, or a mix. Files are shuffled and dealt round-robin, so no two tiles play the same thing — or pass `--no-split` and every tile draws from the full playlist, each in its own order. Point it at nothing and the tiles open idle, as drop targets for files you drag in yourself.
 
 | Flag | Does |
 |------|------|
@@ -121,6 +122,7 @@ Point it at anything: folders, individual files, `.m3u` playlists, URLs, or a mi
 | `-t videos` | only videos (or `images`, `mixed`) |
 | `-r` | search folders recursively |
 | `-p` / `-L` | portrait-only / landscape-only |
+| `-S 100` | only files of 100 MB or more |
 | `-n` | dry run — list what *would* play |
 
 <img src="https://raw.githubusercontent.com/kpg-anon/coomplexer/main/screenshots/grid.png" alt="coomplexer grid launching a 3x1 wall">
@@ -306,7 +308,7 @@ coomplexer stack https://youtu.be/XXXX     # a URL, resolved by mpv
 coomplexer stack -z 1.2 clip.webm          # zoomed 20% into the centre
 ```
 
-Uses mpv's filtergraph to stack the panes in a single window: `hstack` into a row by default, or `vstack` into a column with `-V/--vertical`. Panes are normalized to one height for a row and one width for a column, so mixed resolutions can be stacked together. Three 16:9 clips make a 16:27 column, which is close enough to fill a portrait monitor. Panes without an audio track are handled automatically. `-D 3` fills a chosen monitor, and `-z` zooms into the centre of the source without changing the layout.
+Uses mpv's filtergraph to stack the panes in a single window: `hstack` into a row by default, or `vstack` into a column with `-V/--vertical`. Panes are normalized to one height for a row and one width for a column, so mixed resolutions can be stacked together. Three 16:9 clips make a 16:27 column, which is close enough to fill a portrait monitor. Panes without an audio track are handled automatically. `-D 3` fills a chosen monitor, and `-z` zooms into the centre of the source without changing the layout. The window is launched detached like a wall, so the prompt returns and `coomplexer ctl` / `coomplexer stop` can drive or close it.
 
 </details>
 

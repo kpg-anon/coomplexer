@@ -139,6 +139,42 @@ def gather_inputs(paths: list[str], type_filter: str, recursive: bool) -> list[s
     return list(seen)
 
 
+MB = 1024 * 1024   # what Explorer and every file manager call a megabyte
+
+
+def filter_min_size(files: list[str], min_mb: float) -> list[str]:
+    """Keep files of at least `min_mb` megabytes.
+
+    A stat, not a probe: this is the cheap stand-in for "long or high quality",
+    so it runs before the orientation filter rather than after it.
+
+    URLs pass through unmeasured, as they do for the orientation filter --
+    asking a remote server for a length costs a request each and answers for
+    the page, not the stream yt-dlp will pick. A local file that cannot be
+    stat'd is dropped: it would fail to open in mpv anyway.
+    """
+    if not min_mb:
+        return files
+    floor = min_mb * MB
+    kept, urls, unreadable = [], 0, 0
+    for path in files:
+        if is_url(path):
+            kept.append(path)
+            urls += 1
+            continue
+        try:
+            if os.path.getsize(path) >= floor:
+                kept.append(path)
+        except OSError as exc:
+            unreadable += 1
+            log.debug(f'Could not measure {path}: {exc}')
+    if urls:
+        log.info(f'{urls} URL(s) kept unmeasured: only local files have a size')
+    if unreadable:
+        log.warning(f'{unreadable} file(s) could not be measured and were dropped')
+    return kept
+
+
 def probe_dimensions(path: str) -> tuple[int, int]:
     """(width, height) corrected for rotation/EXIF, or (0, 0) on failure."""
     kind = media_kind(path)

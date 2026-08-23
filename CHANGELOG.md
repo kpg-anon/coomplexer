@@ -5,7 +5,97 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.12.0] - 2026-08-23
+
+### Added
+- **`grid -S/--size MB`**: keep only files of at least MB megabytes, as a cheap
+  stand-in for "long or high quality" -- `coomplexer grid C:\videos -S 100`
+  drops everything under 100 MB. It is a `stat`, not a probe, so it runs before
+  the `-p/-L` orientation filter and every file it drops is one the probe never
+  has to open. A megabyte is 1024x1024 bytes, matching what a file manager
+  shows. URLs have no local size and pass through unmeasured, the way they do
+  for the orientation filter; the count is logged. A bare `-o` tags the
+  auto-named playlist with the floor (`..._100mb_...`). Note that `-S` is
+  `--session` on `stop` and `ctl`; on `grid` it is the size floor.
+- **`grid --empty`**: open the tiles with nothing loaded, as drop targets.
+  `coomplexer grid -g 2x2 -D 2` now puts four idle mpv windows on monitor 2
+  instead of refusing to run, so files can be dragged onto individual tiles by
+  hand; `--empty` says the same thing explicitly. Dropping follows mpv's own
+  rules -- a plain drop replaces that tile's playlist, Shift+drop appends. The
+  wall is a wall like any other: pinned, named with `--name`, and closed by
+  `stop`. Giving grid no input used to be a usage error, and the flags that
+  select or reshape a file list (`-t`, `-r`, `-p`, `-L`, `--limit`, `-o`, `-n`,
+  `--no-split`, `--no-shuffle`) are now refused in this mode rather than
+  quietly doing nothing.
+- **`ctl swap` / `promote` / `rotate`**: rearrange a running wall without
+  closing it. `coomplexer ctl swap 1 2` trades two tiles;
+  `coomplexer ctl swap 2 left` says the same thing from a tile's point of view
+  and resolves the neighbour geometrically, so `left` in a `3x2` finds the tile
+  in its own row rather than the one diagonally above. `promote A` brings a tile
+  to the first slot and `rotate [N]` shifts the whole wall. Only **windows**
+  move — no reload, no re-seek, no audio gap, because the mpv processes are
+  never touched. Cells of different sizes swap correctly, so a
+  `-D 1,2 -g 3x1,2x2` wall rearranges too. Windows-only; elsewhere the window
+  manager owns placement and the command says so.
+- The session manifest now records each tile's **geometry**, rewritten whenever
+  a tile moves, so an arrangement survives between commands. Walls launched
+  before this release have no geometry recorded and must be relaunched before
+  they can be rearranged.
+- **`extras/coomplexer.lua` now zooms a running stack.**
+  `Ctrl+Shift+=` / `Ctrl+Shift+-` change the source zoom that `stack -z` sets at
+  launch, for when you only realise you wanted it once the video is playing. It
+  rewrites the crop in the running filtergraph, so **the source is never
+  reopened** -- a yt-dlp-resolved URL keeps playing from where it was instead of
+  being re-resolved. Both stack shapes are handled: the `vf` property for a URL
+  input, `lavfi-complex` for local files. `vf` is read and written as a native
+  value, because its string form length-prefixes the graph
+  (`lavfi=graph=%49%crop=...`) and editing the graph without fixing that byte
+  count hands mpv a truncated filter.
+- **`Ctrl+0` resets the view** in any coomplexer window: `video-zoom` and
+  `video-pan-x/y` back to 0, undoing a trackpad pinch-zoom and a pan, and in a
+  stack the source zoom back to its `-z` value. `panscan` is deliberately left
+  alone -- grid launches its tiles with `--panscan=1.0` to crop-to-fill, so
+  zeroing it would letterbox the tile rather than restore it.
+- The script now recognises `stack` windows as well as wall tiles, and binds
+  only what applies to each. New `zoom_step` (0.1) and `zoom_max` (8.0)
+  script-opts; the zoom and reset keys run in-process rather than shelling out
+  to `coomplexer`, so they respond instantly.
+- **`extras/coomplexer.lua`**: an optional mpv script that turns wall
+  rearranging into a keypress — focus a tile, press `Ctrl+Shift+Left`, and it
+  trades places with the tile beside it. It identifies its own window and
+  session from the title, so it needs no configuration, and it binds nothing
+  outside a coomplexer window. See `extras/README.md`.
+
+### Changed
+- **`stack` no longer holds the terminal.** It launched mpv in the foreground
+  and waited, so `coomplexer stack -D 3 -r 1 https://youtu.be/...` blocked the
+  shell until the window was closed by hand. It now launches detached like
+  `grid` does, and records itself as a one-tile session -- so `ctl pause`,
+  `ctl speed 1.5` and `stop` reach the stack window, and `ctl list` shows it as
+  `stack row` / `stack column` next to any walls. The window also carries the
+  `--title=coomplexer stack [id]` marker, so `stop --all` sweeps an orphaned
+  one; that sweep now matches any coomplexer title rather than grid's alone.
+
+  What this costs: mpv's exit status is no longer inspected, so the
+  `mpv exited with status 2 -- the stack did not play` message is gone. An
+  unreadable input now just closes its window, the same way a failed grid tile
+  does.
+
+### Fixed
+- **`pin_window` never actually moved a window on 64-bit Windows.**
+  `SetWindowPos` is called through `ctypes.windll.user32` with no `argtypes`
+  declared, so the Python `int` `-1` for `HWND_TOPMOST` was marshalled as a
+  32-bit value. `HWND` is 64-bit, so the callee saw `0x00000000FFFFFFFF`
+  instead of all-ones — an invalid `hWndInsertAfter` — and every call returned
+  `FALSE` with `ERROR_INVALID_WINDOW_HANDLE` (1400). Passing
+  `ctypes.c_void_p(-1)` sign-extends it properly. (`SWP_NOZORDER` is not a
+  workaround: Windows validates the handle before honouring the flag.)
+
+  This was invisible because tiles also get `--geometry` on the command line and
+  mpv places borderless windows accurately by itself, so the wall looked right
+  while the whole pinning pass was silently dead. What was actually lost: the
+  DWM invisible-frame correction never ran, and tiles were never really
+  `HWND_TOPMOST`.
 
 ## [1.11.0] - 2026-08-07
 
