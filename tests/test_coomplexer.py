@@ -1907,6 +1907,42 @@ def test_cmd_stack_url_mode_uses_mpv_ytdl_hook(monkeypatch):
     assert not any('format-sort' in a for a in captured['cmd'])
 
 
+def test_cmd_stack_url_waits_for_media_urls_to_become_valid(monkeypatch):
+    """YouTube URLs can 403 until their available_at; the script holds the
+    load. Local files have nothing to wait for."""
+    captured = {}
+    _fake_mpv_launch(monkeypatch, captured)
+    monkeypatch.setattr(media, 'probe_dimensions', lambda path: (1080, 1920))
+    monkeypatch.setattr(media, 'has_audio', lambda path: True)
+
+    stack.cmd_stack(argparse.Namespace(
+        inputs=['https://youtu.be/xyz'], rotate=None, speed=0.4,
+        cookies=None, format=utils.DEFAULT_YTDL_FORMAT))
+    assert f'--script={stack.YTDL_WAIT_SCRIPT}' in captured['cmd']
+    assert os.path.isfile(stack.YTDL_WAIT_SCRIPT)
+
+    stack.cmd_stack(argparse.Namespace(
+        inputs=['a.mp4'], rotate=None, speed=0.4, cookies=None))
+    assert not any(a.startswith('--script=') for a in captured['cmd'])
+
+
+def test_cmd_stack_verbose_writes_an_mpv_log(monkeypatch, tmp_path):
+    captured = {}
+    _fake_mpv_launch(monkeypatch, captured)
+    monkeypatch.setattr(stack, '_user_dir', lambda: str(tmp_path))
+    args = argparse.Namespace(
+        inputs=['https://youtu.be/xyz'], rotate=None, speed=0.4,
+        cookies=None, format=utils.DEFAULT_YTDL_FORMAT, verbose=True)
+
+    stack.cmd_stack(args)
+    assert f'--log-file={tmp_path / "logs" / "stack.log"}' in captured['cmd']
+    assert (tmp_path / 'logs').is_dir()
+
+    args.verbose = False
+    stack.cmd_stack(args)
+    assert not any(a.startswith('--log-file') for a in captured['cmd'])
+
+
 def test_cmd_grid_empty_launches_idle_tiles(monkeypatch, tmp_path):
     class Mon:
         name, x, y, width, height = 'DISPLAY1', 0, 0, 1920, 1080

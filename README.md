@@ -4,7 +4,7 @@
 
 <p>
   <a href="https://pypi.org/project/coomplexer/"><img src="https://img.shields.io/pypi/v/coomplexer?logo=pypi&logoColor=white&label=PyPI&color=8b5cf6&cacheSeconds=3600" alt="PyPI"></a>
-  <a href="https://github.com/kpg-anon/coomplexer/blob/main/CHANGELOG.md"><img src="https://img.shields.io/badge/release-v1.12.0-8b5cf6" alt="Release v1.12.0"></a>
+  <a href="https://github.com/kpg-anon/coomplexer/blob/main/CHANGELOG.md"><img src="https://img.shields.io/badge/release-v1.12.1-8b5cf6" alt="Release v1.12.1"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-6f42c1" alt="Platforms">

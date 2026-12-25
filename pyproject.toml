@@ -53,6 +53,9 @@ coomplexer = "coomplexer.cli:main"
 # so an installed (non-editable) CLI died on 'from . import sites'
 include = ["coomplexer*"]
 
+[tool.setuptools.package-data]
+coomplexer = ["*.lua"]
+
 [tool.setuptools.dynamic]
 version = { attr = "coomplexer.__version__" }
 

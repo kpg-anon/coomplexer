@@ -5,6 +5,19 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.1] - 2026-12-24
+
+### Fixed
+- **`stack` no longer closes itself on YouTube URLs that are not valid yet.**
+  YouTube can issue media URLs that answer `403 Forbidden` until a few seconds
+  after they were minted. yt-dlp reports that moment as `available_at` and
+  sleeps until then when it downloads, but mpv opened the URL at once, got the
+  403 and exited. `stack` now loads a small mpv script (`ytdl_wait.lua`) that
+  holds the load until the URLs are valid.
+- **`stack --verbose` shows why a window closed.** mpv runs detached with its
+  output discarded, so its errors were lost. `--verbose` now writes an mpv log
+  to `logs/stack.log` in the user data dir and prints the path.
+
 ## [1.12.0] - 2026-08-23
 
 ### Added

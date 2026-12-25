@@ -880,6 +880,7 @@ Start with `coomplexer doctor` — it checks every tool, package and service bel
 | Symptom | Fix |
 |---------|-----|
 | anything silently returning less than expected | re-run with `--verbose` — the causes are logged there rather than swallowed |
+| a `stack` window closes by itself | re-run with `--verbose` and read the mpv log at the path it prints; if YouTube asks for a login, add `--cookies firefox` |
 | `mpv not found on PATH` | install mpv and ensure the folder containing `mpv.exe` is on `PATH` |
 | `The 'grid' command needs the screeninfo package` | `pip install screeninfo` |
 | `-p`/`-L` filters everything out | probing failed — install `pillow`/`av` or ensure `ffprobe` is on `PATH`, then delete `media_cache.db` and retry |

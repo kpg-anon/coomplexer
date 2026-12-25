@@ -6,12 +6,17 @@ ctl` and `coomplexer stop` can drive or close it.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
 from . import grid, media, session
+from .paths import PACKAGE_DIR, _user_dir
 from .term import log
 from .utils import DEFAULT_FORMAT_SORT, DEFAULT_YTDL_FORMAT, cookies_option, is_url
+
+# holds a URL's load until yt-dlp says its media URLs are valid
+YTDL_WAIT_SCRIPT = os.path.join(PACKAGE_DIR, 'ytdl_wait.lua')
 
 
 def stack_reference_size(path: str, rot: int | None, vertical: bool = False) -> int:
@@ -125,6 +130,7 @@ def cmd_stack(args) -> None:
                # ignore watch_later state: a previously watched video would
                # otherwise resume paused at its saved (often final) position
                '--no-resume-playback',
+               f'--script={YTDL_WAIT_SCRIPT}',
                f'--ytdl-format={args.format}', inputs[0], f'--vf={vf}']
         if args.format == DEFAULT_YTDL_FORMAT:
             # the 4K cap rides on the default only: an explicit -f gets
@@ -192,6 +198,15 @@ def cmd_stack(args) -> None:
         # up from startup so pinning works even while a URL resolves
         cmd += [f'--geometry={tile.geometry}', '--no-border',
                 '--force-window=immediate']
+
+    if getattr(args, 'verbose', False):
+        # mpv runs detached with its output discarded, so a log file is the
+        # only place the reason a window closed itself can be read
+        log_dir = os.path.join(_user_dir(), 'logs')
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, 'stack.log')
+        cmd.append(f'--log-file={log_path}')
+        log.info(f'mpv log: {log_path}')
 
     displays = display if isinstance(display, list) else []
     where = grid.format_displays(displays)
